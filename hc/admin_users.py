@@ -11,10 +11,11 @@ import re
 from sqlalchemy import text
 
 from .audit import ActionResult, Actor, Ctx, run_action
-from .auth import ROLES, hash_password
+from .auth import ROLES, _check_password, hash_password
 from .db import db_now
 from .errors import Conflict, NotFound, ValidationFailed
 from .known_test_secrets import forbidden_here
+from .trial import TRIAL_FULL_NAMES, TRIAL_PREFIX, TRIAL_USERNAMES
 
 _USERNAME_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,31}$")
 
@@ -39,6 +40,9 @@ def create_user(ctx: Ctx, *, operator: str, username: str, full_name: str, role:
     def fn(conn) -> ActionResult:
         if not _USERNAME_RE.match(username):
             raise ValidationFailed("اسم المستخدم: حروف إنجليزية صغيرة وأرقام، من 3 إلى 32 حرفًا، ويبدأ بحرف")
+        if username.startswith(TRIAL_PREFIX):
+            raise ValidationFailed(f"البادئة {TRIAL_PREFIX} محجوزة للحسابات التجريبية العامة (create-trial)",
+                                   code="reserved_prefix")
         if role not in ROLES:
             raise ValidationFailed(f"دور غير معروف: {role}")
         if not (full_name or "").strip():
@@ -55,6 +59,49 @@ def create_user(ctx: Ctx, *, operator: str, username: str, full_name: str, role:
                             details={"username": username, "role": role})
 
     return run_action(ctx, actor, "admin.user_create", fn)
+
+
+def create_trial_user(ctx: Ctx, *, operator: str, role: str, password: str) -> int:
+    """ينشئ الحساب التجريبي العام لدور ما ويسجله في public_trial_accounts في المعاملة نفسها.
+
+    اسم المستخدم والاسم الظاهر ثابتان لكل دور (hc/trial.py). منفصل عن حسابات الفريق.
+    """
+    actor = _script_actor(operator)
+
+    def fn(conn) -> ActionResult:
+        if role not in TRIAL_USERNAMES:
+            raise ValidationFailed(f"دور غير معروف: {role}")
+        username = TRIAL_USERNAMES[role]
+        _reject_test_password(ctx, password)
+        existing = conn.execute(text(
+            "SELECT u.id, u.role, u.is_active, u.password_hash,"
+            " CASE WHEN t.user_id IS NULL THEN 0 ELSE 1 END AS registered"
+            " FROM users u LEFT JOIN public_trial_accounts t ON t.user_id = u.id WHERE u.username = :u"),
+            {"u": username}).mappings().first()
+        if existing is not None:
+            # وجود الاسم وحده لا يكفي: لا يُعدّ حسابًا تجريبيًا صالحًا إلا إذا تحقق كل شرط يتطلبه الدخول التجريبي
+            d = {"username": username, "role": role}
+            if not existing["registered"]:
+                raise Conflict(f"الاسم {username} مستخدم لحساب غير مسجل كحساب تجريبي. راجعه يدويًا.",
+                               code="trial_username_taken_not_trial", details=d)
+            if existing["role"] != role:
+                raise Conflict(f"الحساب التجريبي {username} مسجل بدور مختلف ({existing['role']}). راجعه يدويًا.",
+                               code="trial_role_mismatch", details={**d, "existing_role": existing["role"]})
+            if not existing["is_active"]:
+                raise Conflict(f"الحساب التجريبي {username} موجود لكنه موقوف.", code="trial_exists_inactive", details=d)
+            if not _check_password(password, existing["password_hash"]):
+                raise Conflict(f"الحساب التجريبي {username} موجود بكلمة سر لا تطابق السر المُعطى.",
+                               code="trial_exists_password_mismatch", details=d)
+            raise Conflict(f"الحساب التجريبي {username} موجود مسبقًا ومطابق.", code="trial_exists", details=d)
+        pw_hash = hash_password(password)
+        uid = conn.execute(text(
+            "INSERT INTO users (username, password_hash, full_name, role) VALUES (:u, :h, :n, :r)"
+            " RETURNING id"), {"u": username, "h": pw_hash, "n": TRIAL_FULL_NAMES[role], "r": role}).scalar_one()
+        conn.execute(text("INSERT INTO public_trial_accounts (user_id) VALUES (:i)"), {"i": uid})
+        return ActionResult(value=uid, entity_type="user", entity_id=str(uid),
+                            details={"username": username, "role": role, "public_trial": True})
+
+    return run_action(ctx, actor, "admin.trial_user_create", fn)
 
 
 def deactivate_user(ctx: Ctx, *, operator: str, username: str) -> None:

@@ -457,3 +457,38 @@ WHEN (SELECT outcome FROM administrations WHERE id = NEW.administration_id) IS N
 BEGIN SELECT RAISE(ABORT, 'referral requires a not_given administration'); END;
 
 -- <<< PHASE2 <<<
+
+-- ============ الحسابات التجريبية العامة (إضافة فقط، لا تغيّر أي جدول سابق) ============
+-- حساب مسجل هنا = حساب عام يتشاركه زوار الموقع. لا يدخل إلا بزر التجربة، وتُطبَّق عليه قيود إضافية في الخادم.
+CREATE TABLE IF NOT EXISTS public_trial_accounts (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
+);
+CREATE TRIGGER IF NOT EXISTS public_trial_accounts_no_update BEFORE UPDATE ON public_trial_accounts
+BEGIN SELECT RAISE(ABORT, 'public_trial_accounts is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS public_trial_accounts_no_delete BEFORE DELETE ON public_trial_accounts
+BEGIN SELECT RAISE(ABORT, 'public_trial_accounts is append-only'); END;
+-- لعدّ محاولات الدخول الفاشلة الحديثة بسرعة
+CREATE INDEX IF NOT EXISTS audit_log_login_idx ON audit_log(action, actor_username, occurred_at);
+
+-- ============ مساحات تجربة الزوار (إضافة فقط) ============
+-- كل زائر يبدأ تجربة يحصل على مساحة. يُحفظ هنا بصمة الرمز السري فقط (SHA-256)، لا الرمز نفسه.
+CREATE TABLE IF NOT EXISTS trial_spaces (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z'),
+    expires_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trial_spaces_no_update BEFORE UPDATE ON trial_spaces
+BEGIN SELECT RAISE(ABORT, 'trial_spaces is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS trial_spaces_no_delete BEFORE DELETE ON trial_spaces
+BEGIN SELECT RAISE(ABORT, 'trial_spaces is append-only'); END;
+-- «إنهاء التجربة»: سطر إلغاء دائم؛ بعده يُرفض أي طلب بالرمز
+CREATE TABLE IF NOT EXISTS trial_space_revocations (
+    space_id   INTEGER PRIMARY KEY REFERENCES trial_spaces(id),
+    revoked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000Z')
+);
+CREATE TRIGGER IF NOT EXISTS trial_space_revocations_no_update BEFORE UPDATE ON trial_space_revocations
+BEGIN SELECT RAISE(ABORT, 'trial_space_revocations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS trial_space_revocations_no_delete BEFORE DELETE ON trial_space_revocations
+BEGIN SELECT RAISE(ABORT, 'trial_space_revocations is append-only'); END;

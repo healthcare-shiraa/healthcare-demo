@@ -53,6 +53,12 @@ class Busy(DomainError):
     code = "busy"
 
 
+class SetupFailed(DomainError):
+    """تعذّر تجهيز مساحة تجربة كاملة؛ أُلغيت المساحة ولم تُسلَّم للزائر."""
+    outcome = "error"
+    code = "trial_setup_failed"
+
+
 class OperationFailed(Exception):
     """خطأ غير متوقع. العملية لم تُحفظ.
 

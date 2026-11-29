@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 
 from . import rules as R
+from . import scope
+from .freetext import screen
 from .access import CLINICAL, read_as
 from .audit import ActionResult, Ctx, run_action
 from .auth import Session, require_user
@@ -33,7 +35,7 @@ def _text_required(value, field: str, label: str) -> str:
         raise ValidationFailed(f"{label} مطلوب", details={"field": field})
     if len(v) > REASON_MAX:
         raise ValidationFailed(f"{label} أطول من {REASON_MAX} حرفًا", details={"field": field})
-    return v
+    return screen(v, field)
 
 
 def _rx_row(conn, rx_id: int) -> dict:
@@ -49,6 +51,7 @@ def create_prescription(ctx: Ctx, session: Session, *, patient_id: int, medicati
                         frequency_id: int, start_at: datetime, duration_days) -> dict:
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, DOCTOR)
+        scope.patient(conn, user, patient_id)
         pol = require_policies(conn, "max_treatment_days")
         patient = conn.execute(text("SELECT id, mrn, allergy_status FROM patients WHERE id = :p"),
                                {"p": patient_id}).mappings().first()
@@ -121,6 +124,7 @@ def create_prescription(ctx: Ctx, session: Session, *, patient_id: int, medicati
 def stop_prescription(ctx: Ctx, session: Session, rx_id: int, *, reason) -> None:
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, DOCTOR)
+        scope.prescription(conn, user, rx_id)
         lock_row(conn, "prescriptions", rx_id)
         rx = _rx_row(conn, rx_id)
         if rx["prescriber_id"] != user["id"]:
@@ -159,7 +163,8 @@ def display_status(rx: dict, now: datetime) -> str:
 def list_prescriptions(ctx: Ctx, session: Session, *, mine: bool = False, status: str | None = None,
                        patient_id: int | None = None) -> list[dict]:
     def fn(conn, user):
-        where, params = [], {}
+        cond, params = scope.clause(user, "p")
+        where = [cond]
         if mine:
             where.append("rx.prescriber_id = :u")
             params["u"] = user["id"]
@@ -270,12 +275,16 @@ def incoming_alerts(conn, rx_id: int) -> list[dict]:
 
 
 def get_detail(ctx: Ctx, session: Session, rx_id: int) -> dict:
-    return read_as(ctx, session, CLINICAL, lambda conn, user: detail(conn, rx_id), "rx.read")
+    def fn(conn, user):
+        scope.prescription(conn, user, rx_id)
+        return detail(conn, rx_id)
+    return read_as(ctx, session, CLINICAL, fn, "rx.read")
 
 
 def rx_audit_trail(ctx: Ctx, session: Session, rx_id: int) -> list[dict]:
     """سجل الوصفة: قيود السجل المرتبطة بها وبجرعاتها وتنبيهاتها."""
     def fn(conn, user):
+        scope.prescription(conn, user, rx_id)
         alert_ids = [str(r[0]) for r in conn.execute(text("SELECT id FROM alerts WHERE prescription_id=:x"),
                                                      {"x": rx_id})]
         dose_ids = [str(r[0]) for r in conn.execute(text("SELECT id FROM scheduled_doses WHERE prescription_id=:x"),
@@ -307,7 +316,8 @@ def list_referrals(ctx: Ctx, session: Session, *, open_only: bool = True) -> lis
                " JOIN prescriptions rx ON rx.id = d.prescription_id JOIN patients p ON p.id = rx.patient_id"
                " JOIN medications m ON m.id = rx.medication_id JOIN users nu ON nu.id = rf.created_by"
                " LEFT JOIN referral_closures rc ON rc.referral_id = rf.id")
-        where, params = [], {}
+        cond, params = scope.clause(user, "p")
+        where = [cond]
         if user["role"] == "doctor":
             where.append("rx.prescriber_id = :u")
             params["u"] = user["id"]
@@ -323,6 +333,7 @@ def close_referral(ctx: Ctx, session: Session, referral_id: int, *, action: str,
     """إغلاق الإحالة يوثّق اطلاع الطبيب وقراره فقط: لا يغيّر حالة الجرعة (تبقى «لم تُعطَ»)."""
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, DOCTOR)
+        scope.referral(conn, user, referral_id)
         ref = conn.execute(text(
             "SELECT rf.id, rx.id AS rx_id, rx.prescriber_id, rx.patient_id, rx.status"
             " FROM referrals rf JOIN administrations ad ON ad.id = rf.administration_id"
@@ -337,7 +348,7 @@ def close_referral(ctx: Ctx, session: Session, referral_id: int, *, action: str,
             raise Conflict("أُغلقت هذه الإحالة مسبقًا", entity_type="referral", entity_id=str(referral_id))
         if action not in ("stopped", "new_prescription", "no_action"):
             raise ValidationFailed("إجراء غير معروف", details={"field": "action"})
-        clean_note = " ".join((note or "").split()) or None
+        clean_note = screen(" ".join((note or "").split()) or None, "note")
         if action == "no_action":
             clean_note = _text_required(note, "note", "سبب عدم اتخاذ إجراء")
         if action == "stopped" and ref["status"] != "stopped":

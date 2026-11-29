@@ -37,10 +37,34 @@ class UI:
         return out if out == "—" else "\u2066" + out + "\u2069"
 
 
+# رموز تعني أن الجلسة لم تعد صالحة: نعيد المستخدم لصفحة الدخول برسالة واضحة بدل خطأ في كل قسم
+SESSION_END = {"inactive_or_missing", "stale_session", "trial_space_ended", "trial_space_expired",
+               "trial_space_invalid", "trial_space_required"}
+TITLES = {"validation_error": "تحقق من المدخلات", "denied": "غير مسموح", "conflict": "تعارض",
+          "busy": "النظام مشغول"}
+
+
+PRIVACY_NOTE = ("بيانات اصطناعية فقط: لا تكتب في الأسباب والملاحظات أسماء أو أرقام هوية أو هواتف أو أي بيانات شخصية "
+                "حقيقية. الفحص الآلي يرفض الأرقام الطويلة والبريد الإلكتروني فقط، ولا يكتشف كل البيانات الشخصية.")
+
+
+def privacy_note() -> None:
+    """تحذير يُعرض تحت حقول النص الحر (الأسباب والملاحظات)."""
+    st.caption(":material/privacy_tip: " + PRIVACY_NOTE)
+
+
 def show_error(err: Exception) -> None:
-    if isinstance(err, PermissionDenied) and err.code in ("inactive_or_missing", "stale_session"):
-        st.session_state.pop("session", None)
-    st.error(getattr(err, "message", str(err)), icon=":material/error:")
+    if isinstance(err, PermissionDenied) and err.code in SESSION_END:
+        if st.session_state.get("session") is not None:
+            st.session_state.clear()
+            st.session_state["login_notice"] = err.message
+            st.rerun()
+    msg = getattr(err, "message", str(err))
+    if isinstance(err, OperationFailed):
+        st.error(f"**تعذّر التنفيذ** — {msg} أعد المحاولة بعد قليل.", icon=":material/cloud_off:")
+        return
+    title = TITLES.get(getattr(err, "outcome", ""), "تعذّر التنفيذ")
+    st.error(f"**{title}** — {msg}", icon=":material/error:")
 
 
 def flash_and_rerun(message: str) -> None:

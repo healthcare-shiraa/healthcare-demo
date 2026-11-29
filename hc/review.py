@@ -15,6 +15,8 @@ from datetime import timedelta
 from sqlalchemy import text
 
 from . import rules as R
+from . import scope
+from .freetext import screen
 from .audit import ActionResult, Ctx, run_action
 from .auth import Session, require_user
 from .errors import Conflict, NotFound, ValidationFailed
@@ -47,6 +49,7 @@ def resolve_alert(ctx: Ctx, session: Session, alert_id: int, *, evidence: dict, 
     """evidence: {requirement_id: True (للتأكيد) أو نص}."""
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, PHARMACIST)
+        scope.alert(conn, user, alert_id)
         a = _alert_with_rx(conn, alert_id)
         _awaiting(conn, a["prescription_id"])
         if a["severity"] != "critical":
@@ -68,7 +71,7 @@ def resolve_alert(ctx: Ctx, session: Session, alert_id: int, *, evidence: dict, 
                     unmet.append(q["seq"])
                 items.append((q["id"], True, None))
             else:
-                t = " ".join(str(v or "").split())
+                t = screen(" ".join(str(v or "").split()), f"requirement_{q['seq']}")
                 if not t:
                     unmet.append(q["seq"])
                 items.append((q["id"], None, t))
@@ -77,7 +80,7 @@ def resolve_alert(ctx: Ctx, session: Session, alert_id: int, *, evidence: dict, 
                                    + "، ".join(str(s) for s in unmet) + "). الملاحظة الحرة لا تحل محل أي شرط.",
                                    code="requirements_unmet", entity_type="alert", entity_id=str(alert_id),
                                    details={"unmet_requirements": unmet})
-        clean_note = " ".join((note or "").split()) or None
+        clean_note = screen(" ".join((note or "").split()) or None, "note")
         res_id = conn.execute(text("INSERT INTO alert_resolutions (alert_id, pharmacist_id, note)"
                                    " VALUES (:a, :u, :n) RETURNING id"),
                               {"a": alert_id, "u": user["id"], "n": clean_note}).scalar_one()
@@ -94,6 +97,7 @@ def resolve_alert(ctx: Ctx, session: Session, alert_id: int, *, evidence: dict, 
 def acknowledge_alert(ctx: Ctx, session: Session, alert_id: int) -> None:
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, PHARMACIST)
+        scope.alert(conn, user, alert_id)
         a = _alert_with_rx(conn, alert_id)
         _awaiting(conn, a["prescription_id"])
         if a["severity"] == "critical":
@@ -120,7 +124,8 @@ def _new_candidates(conn, rx: dict) -> list:
 def recheck(ctx: Ctx, session: Session, rx_id: int) -> int:
     """يعيد فحص الوصفة على بيانات المريض الحالية ويسجّل أي تنبيه جديد. يعيد عدد الجديد."""
     def fn(conn) -> ActionResult:
-        require_user(conn, session, PHARMACIST)
+        user = require_user(conn, session, PHARMACIST)
+        scope.prescription(conn, user, rx_id)
         rx = _awaiting(conn, rx_id)
         new = _new_candidates(conn, rx)
         R.insert_alerts(conn, rx_id, new)
@@ -135,6 +140,7 @@ def approve(ctx: Ctx, session: Session, rx_id: int, *, note=None) -> int:
     """يعتمد الوصفة ويولّد الجرعات. يعيد عدد الجرعات المولّدة."""
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, PHARMACIST)
+        scope.prescription(conn, user, rx_id)
         rx = _awaiting(conn, rx_id)
         status = conn.execute(text("SELECT allergy_status FROM patients WHERE id = :p"),
                               {"p": rx["patient_id"]}).scalar_one()
@@ -157,7 +163,7 @@ def approve(ctx: Ctx, session: Session, rx_id: int, *, note=None) -> int:
                                                                     for b in blocking),
                                    code="unresolved_alerts", entity_type="prescription", entity_id=str(rx_id),
                                    details={"blocking": blocking})
-        clean_note = " ".join((note or "").split()) or None
+        clean_note = screen(" ".join((note or "").split()) or None, "note")
         conn.execute(text("INSERT INTO pharmacist_reviews (prescription_id, pharmacist_id, decision, note)"
                           " VALUES (:x, :u, 'approved', :n)"), {"x": rx_id, "u": user["id"], "n": clean_note})
         conn.execute(text("UPDATE prescriptions SET status = 'approved' WHERE id = :x"), {"x": rx_id})
@@ -181,6 +187,7 @@ def approve(ctx: Ctx, session: Session, rx_id: int, *, note=None) -> int:
 def return_to_doctor(ctx: Ctx, session: Session, rx_id: int, *, note) -> None:
     def fn(conn) -> ActionResult:
         user = require_user(conn, session, PHARMACIST)
+        scope.prescription(conn, user, rx_id)
         _awaiting(conn, rx_id)
         why = _text_required(note, "note", "سبب الإعادة")
         conn.execute(text("INSERT INTO pharmacist_reviews (prescription_id, pharmacist_id, decision, note)"

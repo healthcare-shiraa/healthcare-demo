@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -25,6 +25,8 @@ class Config:
     display_tz: str
     admin_database_url: str | None = None
     allow_illustrative: bool = False
+    # كلمات سر الحسابات التجريبية العامة (دور ← كلمة السر). تبقى في الخادم ولا تُطبع.
+    trial_passwords: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 def _var(env: str, name: str) -> str:
@@ -83,5 +85,19 @@ def load_config(source: Mapping[str, str], *, for_app: bool = True) -> Config:
         raise ConfigError("HC_DEMO_ALLOW_ILLUSTRATIVE_RULES مسموح في بيئة demo فقط")
     if flag is not None and flag not in ("true", "false"):
         raise ConfigError("HC_DEMO_ALLOW_ILLUSTRATIVE_RULES يجب أن يكون true أو false")
+    # الحسابات التجريبية العامة: HC_<ENV>_TRIAL_PW_<ROLE>. اختيارية؛ الدور الذي لا كلمة سر له لا يظهر زره.
+    trial = {}
+    for role in ("registration", "doctor", "pharmacist", "nurse"):
+        name = _var(env, f"TRIAL_PW_{role.upper()}")
+        pw = source.get(name)
+        if pw is None or pw == "":
+            continue
+        if len(pw) < 12 or len(pw.encode("utf-8")) > 72:
+            raise ConfigError(f"{name}: كلمة السر يجب أن تكون من 12 حرفًا على الأقل و72 بايت على الأكثر")
+        if forbidden_here(pw, env):
+            raise ConfigError(f"{name} يساوي قيمة من ملفات الاختبار المنشورة؛ استخدم قيمة عشوائية")
+        trial[role] = pw
+
     return Config(env=env, database_url=url, audit_hmac_key=key.encode("utf-8"),
-                  display_tz=tz, admin_database_url=admin_url, allow_illustrative=(flag == "true"))
+                  display_tz=tz, admin_database_url=admin_url, allow_illustrative=(flag == "true"),
+                  trial_passwords=trial)

@@ -10,7 +10,7 @@ from hc import patients as P
 from hc import prescriptions as RX
 from hc import reference as REF
 from hc.labels import REFERRAL_ACTION, RX_STATUS
-from hc.ui.common import UI, attempt, flash_and_rerun, referral_line, rx_detail
+from hc.ui.common import UI, attempt, flash_and_rerun, referral_line, rx_detail, privacy_note
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
 from hc.timefmt import local_to_utc
 
@@ -120,6 +120,7 @@ def render(ui: UI, page: str) -> None:
             section("إيقاف الوصفة", "block")
             with st.form(f"stop_{rid}"):
                 reason = st.text_input("سبب الإيقاف (إلزامي)")
+                privacy_note()
                 st.caption("الإيقاف نهائي. الجرعات التي يقع موعدها بعد الإيقاف تُلغى، وتبقى الجرعات الموثقة كما هي.")
                 if st.form_submit_button("إيقاف الوصفة", icon=":material/stop_circle:"):
                     ok, _ = attempt(RX.stop_prescription, ui.ctx, ui.session, rid, reason=reason)
@@ -143,6 +144,7 @@ def render(ui: UI, page: str) -> None:
                 new_id = st.selectbox("الوصفة الجديدة (عند اختيار «أنشأتُ وصفة جديدة»)", [None] + [x["id"] for x in same],
                                       format_func=lambda i: "—" if i is None else f"#{i}")
                 note = st.text_input("ملاحظة (إلزامية عند «لا إجراء»)")
+                privacy_note()
                 if st.form_submit_button("إغلاق الإحالة", type="primary", icon=":material/task_alt:"):
                     ok, _ = attempt(RX.close_referral, ui.ctx, ui.session, r["id"], action=action,
                                     new_prescription_id=new_id, note=note)

@@ -31,6 +31,12 @@ ICONS = {  # أيقونات SVG بسيطة (رسم أصلي)
     "shield": '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6l-8-3Z"/>',
     "block": '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>',
     "flask": '<path d="M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/>',
+    "idcard": '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/>'
+              '<path d="M6 16c.6-1.4 1.8-2 3-2s2.4.6 3 2M14 10h4M14 13h3"/>',
+    "steth": '<path d="M6 3v5a4 4 0 0 0 8 0V3"/><path d="M10 12v3a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/>',
+    "syringe": '<path d="m18 2 4 4M17 7l3-3M19 9 8.7 19.3a2.4 2.4 0 0 1-3.4 0l-.6-.6a2.4 2.4 0 0 1 0-3.4L15 5'
+               'M9 11l4 4M5 19l-3 3M14 4l6 6"/>',
+    "lock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
 }
 
 
@@ -135,9 +141,92 @@ footer, [data-testid="stStatusWidget"], [data-testid="stDecoration"] { display: 
 .hc-dose b { display:block; font-size:13.5px; color: var(--ink); }
 
 /* شاشة الدخول */
-.hc-login-hero { text-align:center; margin: 4vh 0 18px; }
-.hc-login-hero h1 { font-size: 26px; margin: 10px 0 2px; color: var(--ink); }
+.hc-login-hero { text-align:center; margin: 3vh 0 16px; }
+.hc-login-hero h1 { font-size: 28px; margin: 10px 0 2px; color: var(--ink); }
 .hc-login-hero p { color: var(--muted); margin: 0; }
+.hc-try-intro { margin: 6px 0 12px; }
+.hc-try-intro h2 { font-size: 18px; margin: 0 0 4px; color: var(--ink); }
+.hc-try-intro p { color: var(--muted); font-size: 13.5px; margin: 0; }
+.hc-role { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 14px 10px;
+  display:flex; gap:12px; align-items:flex-start; min-height: 92px; }
+.hc-role .ic { flex: 0 0 42px; height:42px; border-radius:11px; background:#E6F4F4; display:flex;
+  align-items:center; justify-content:center; }
+.hc-role b { display:block; color: var(--ink); font-size:15px; margin-bottom:2px; }
+.hc-role span { color: var(--muted); font-size:13px; line-height:1.5; }
+/* بطاقات الأدوار في صفحة الدخول: البطاقة والزر في إطار واحد */
+[class*="st-key-hc_rolecard_"] { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 14px 12px; }
+[class*="st-key-hc_rolecard_"] .hc-role { border:0; padding:0; min-height: 70px; background:transparent; }
+
+/* الشريط العلوي */
+.st-key-hc_topbar { background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 14px 8px;
+  margin-bottom: 10px; box-shadow: 0 1px 2px rgba(15,27,45,.04); }
+.hc-top-who { display:flex; align-items:center; gap:10px; }
+.hc-top-who .nm { font-weight:700; color:var(--ink); font-size:15px; line-height:1.3; }
+.hc-top-who .rl { color:var(--muted); font-size:13px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.hc-top-who .hc-trial-chip { margin-top:0; }
+.hc-top-note { color:#93370D; font-size:12px; margin-top:4px; }
+
+/* التنقل بين الأقسام: أزرار واضحة في أعلى المحتوى (تظهر على الجوال) */
+.st-key-hc_nav { margin: 4px 0 10px; }
+.st-key-hc_nav [role="radiogroup"] { gap: 6px; flex-wrap: wrap; }
+.st-key-hc_nav [role="radiogroup"] label { background:#fff; border:1px solid var(--line); border-radius:999px;
+  padding: 6px 16px; margin:0; cursor:pointer; transition: background .15s, border-color .15s; }
+.st-key-hc_nav [role="radiogroup"] label:hover { border-color:#7CC4C2; }
+.st-key-hc_nav [role="radiogroup"] label:has(input:checked) { background:#0E6E74; border-color:#0E6E74; }
+.st-key-hc_nav [role="radiogroup"] label:has(input:checked) p { color:#fff; font-weight:600; }
+.st-key-hc_nav [data-testid="stRadioOption"] > div > div:first-child,
+.st-key-hc_nav label > div:first-child:not(:only-child) { display:none; }
+
+/* الشاشات الصغيرة */
+/* حتى 768px يطوي Streamlit الشريط الجانبي بعرض صفر، لكن محتواه يظهر فوق الصفحة في اتجاه RTL
+   (شريط داكن وخط عمودي يغطيان النص ويعترضان اللمس). كل ما فيه موجود في الشريط العلوي، فنخفيه في هذا النطاق.
+   من 769px يظهر الشريط الجانبي مفتوحًا بشكل طبيعي. */
+@media (max-width: 768px) {
+  [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"],
+  [data-testid="stSidebarCollapseButton"] { display: none !important; }
+}
+
+/* الهاتف والجهاز اللوحي: أهداف لمس لا تقل عن نحو 44px */
+@media (max-width: 1024px) {
+  .stButton > button, .stFormSubmitButton > button, [data-testid="stPopover"] button,
+  [data-testid="stDownloadButton"] button { min-height: 44px; }
+  .st-key-hc_nav [role="radiogroup"] label { min-height: 44px; display: flex; align-items: center; }
+  [data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="base-input"] { min-height: 44px; }
+  /* Streamlit 1.67: المحددات أعلاه لا تطابق أي عنصر؛ هذه هي الإطارات المرئية الفعلية للحقول والقوائم */
+  [data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
+  [data-testid="stDateInputField"], [data-testid="stTimeInputTimeDisplay"],
+  [data-testid="stSelectbox"] .react-aria-ComboBox > div,
+  [data-testid="stMultiSelect"] .react-aria-ComboBox > div { min-height: 44px; }
+  /* الحقل الداخلي يملأ الإطار، فتكون مساحة النقر كلها 44px لا الإطار المرئي فقط */
+  [data-testid="stTextInputRootElement"] input, [data-testid="stNumberInputContainer"] input { min-height: 42px; }
+  /* زر عليه تلميح (help) يُلفّ في عنصر إضافي على الهاتف فلا يطابقه «.stButton > button» (مثل «تبديل الحساب») */
+  .stButton button { min-height: 44px; }
+  [data-testid="stCheckbox"] label, [data-testid="stRadio"]:not(.st-key-hc_nav *) [data-testid="stRadioOption"] {
+    min-height: 44px; display: flex; align-items: center; }
+  /* أزرار التصفية (مثل «وصفاتي»)، وأزرار زيادة/إنقاص الأرقام، وأيقونة المساعدة */
+  [data-testid="stButtonGroup"] button { min-height: 44px; }
+  [data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"] { min-height: 44px; min-width: 44px; }
+  [data-testid="stTooltipHoverTarget"] button { min-width: 44px; min-height: 44px; display: inline-flex;
+    align-items: center; justify-content: center; }
+  /* شريط أدوات الجدول (تكبير/بحث/تنزيل) يظهر فوق إطار الجدول بنحو 43px؛ نترك له مسافة حتى لا يغطي ما فوقه */
+  [data-testid="stElementContainer"]:has([data-testid="stDataFrame"]) { margin-top: 3rem; }
+}
+
+.hc-pt-row { line-height: 1.7; }
+.hc-pt-row .hc-chip { margin-top: 4px; }
+
+@media (max-width: 640px) {
+  .block-container { padding-left: .8rem; padding-right: .8rem; padding-top: .8rem; }
+  .hc-page { flex-direction: column; align-items: flex-start; }
+  .hc-page h1 { font-size: 20px; }
+  .hc-kpis { grid-template-columns: repeat(2, 1fr); }
+  .hc-kpi .v { font-size: 22px; }
+  .hc-banner { gap: 8px 14px; }
+  .st-key-hc_nav [role="radiogroup"] label { padding: 5px 12px; }
+}
+
+.hc-trial-chip { display:inline-block; margin-top:8px; font-size:12px; color:#B54708; background:#FFFAEB;
+  border:1px solid #FEC84B; border-radius:999px; padding:2px 10px; }
 
 div[data-testid="stForm"] { background:#fff; border:1px solid var(--line); border-radius:12px; padding: 18px 18px 8px; }
 .stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] { font-weight:600; }

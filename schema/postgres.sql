@@ -491,3 +491,32 @@ CREATE OR REPLACE TRIGGER referrals_only_not_given BEFORE INSERT ON referrals
 FOR EACH ROW EXECUTE FUNCTION hc_referral_only_not_given();
 
 -- <<< PHASE2 <<<
+
+-- ============ الحسابات التجريبية العامة (إضافة فقط، لا تغيّر أي جدول سابق) ============
+-- حساب مسجل هنا = حساب عام يتشاركه زوار الموقع. لا يدخل إلا بزر التجربة، وتُطبَّق عليه قيود إضافية في الخادم.
+CREATE TABLE IF NOT EXISTS public_trial_accounts (
+    user_id    bigint PRIMARY KEY REFERENCES users(id),
+    created_at text NOT NULL DEFAULT hc_now_text()
+);
+CREATE OR REPLACE TRIGGER public_trial_accounts_append_only BEFORE UPDATE OR DELETE ON public_trial_accounts
+FOR EACH ROW EXECUTE FUNCTION hc_reject_change('public_trial_accounts is append-only');
+-- لعدّ محاولات الدخول الفاشلة الحديثة بسرعة
+CREATE INDEX IF NOT EXISTS audit_log_login_idx ON audit_log(action, actor_username, occurred_at);
+
+-- ============ مساحات تجربة الزوار (إضافة فقط) ============
+-- كل زائر يبدأ تجربة يحصل على مساحة. يُحفظ هنا بصمة الرمز السري فقط (SHA-256)، لا الرمز نفسه.
+CREATE TABLE IF NOT EXISTS trial_spaces (
+    id         bigserial PRIMARY KEY,
+    token_hash text NOT NULL UNIQUE,
+    created_at text NOT NULL DEFAULT hc_now_text(),
+    expires_at text NOT NULL
+);
+CREATE OR REPLACE TRIGGER trial_spaces_append_only BEFORE UPDATE OR DELETE ON trial_spaces
+FOR EACH ROW EXECUTE FUNCTION hc_reject_change('trial_spaces is append-only');
+-- «إنهاء التجربة»: سطر إلغاء دائم؛ بعده يُرفض أي طلب بالرمز
+CREATE TABLE IF NOT EXISTS trial_space_revocations (
+    space_id   bigint PRIMARY KEY REFERENCES trial_spaces(id),
+    revoked_at text NOT NULL DEFAULT hc_now_text()
+);
+CREATE OR REPLACE TRIGGER trial_space_revocations_append_only BEFORE UPDATE OR DELETE ON trial_space_revocations
+FOR EACH ROW EXECUTE FUNCTION hc_reject_change('trial_space_revocations is append-only');

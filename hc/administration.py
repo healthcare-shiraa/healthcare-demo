@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 
 from . import rules as R
+from . import scope
+from .freetext import screen
 from .access import CLINICAL, read_as
 from .audit import ActionResult, Ctx, run_action
 from .auth import Session, require_user
@@ -38,11 +40,11 @@ class Blocked(DomainError):
     code = "blocked_critical_alert"
 
 
-def _clean(v) -> str | None:
+def _clean(v, field: str = "text") -> str | None:
     t = " ".join((v or "").split())
     if t and len(t) > TEXT_MAX:
         raise ValidationFailed(f"النص أطول من {TEXT_MAX} حرفًا")
-    return t or None
+    return screen(t or None, field)
 
 
 def safety_check(conn, rx: dict) -> tuple[list[str], list[str]]:
@@ -87,6 +89,7 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
         pol = require_policies(conn, "dose_window_minutes", "late_documentation_max_hours",
                                "missed_dose_sequence_policy")
         window = timedelta(minutes=int(pol["dose_window_minutes"]))
+        scope.dose(conn, user, dose_id)
         lock_row(conn, "scheduled_doses", dose_id)
         dose = dict(conn.execute(text("SELECT * FROM scheduled_doses WHERE id = :d"), {"d": dose_id}).mappings().one())
         prior = conn.execute(text(
@@ -166,13 +169,13 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
                                   {"r": not_given_reason_id}).mappings().first()
             if reason is None:
                 raise ValidationFailed("سبب عدم الإعطاء مطلوب من القائمة", details={"field": "reason"})
-            rt = _clean(reason_text)
+            rt = _clean(reason_text, "reason_text")
             if reason["requires_text"] and not rt:
                 raise ValidationFailed("هذا السبب يتطلب توضيحًا مكتوبًا", details={"field": "reason_text"})
             params.update(r=reason["id"], rt=rt)
         else:
             raise ValidationFailed("نتيجة غير معروفة", details={"field": "outcome"})
-        params["lr"] = _clean(late_reason)
+        params["lr"] = _clean(late_reason, "late_reason")
         params["w"] = json.dumps(warnings, ensure_ascii=False)
         # documented_at لا يُرسل من التطبيق: تضعه قاعدة البيانات
         adm_id = conn.execute(text(
@@ -197,7 +200,7 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
                 raise ValidationFailed("الإحالة تُنشأ مع «لم تُعطَ» فقط")
             ref_id = conn.execute(text("INSERT INTO referrals (administration_id, created_by, note)"
                                        " VALUES (:a, :u, :n) RETURNING id"),
-                                  {"a": adm_id, "u": user["id"], "n": _clean(referral_note)}).scalar_one()
+                                  {"a": adm_id, "u": user["id"], "n": _clean(referral_note, "referral_note")}).scalar_one()
         summary = {"prescription_id": rx["id"], "dose_number": dose["dose_number"], "outcome": outcome,
                    "administration_id": adm_id, "late_documentation": late, "warnings": warnings,
                    "referral_id": ref_id, "administered_at_reported": params["at"], "documented_at": documented}
@@ -212,6 +215,7 @@ def dose_worklist(ctx: Ctx, session: Session, *, include_upcoming_hours: int | N
         pol = get_policies(conn)
         window = int(pol["dose_window_minutes"]) if "dose_window_minutes" in pol else None
         now = parse_utc(db_now(conn))
+        cond, params = scope.clause(user, "p")
         rows = conn.execute(text(
             "SELECT d.id, d.prescription_id, d.dose_number, d.scheduled_at, d.planned_dose,"
             " rx.status AS rx_status, rx.patient_id, p.mrn, p.full_name AS patient_name, p.allergy_status,"
@@ -221,7 +225,7 @@ def dose_worklist(ctx: Ctx, session: Session, *, include_upcoming_hours: int | N
             " JOIN frequencies f ON f.id = rx.frequency_id"
             " LEFT JOIN prescription_stops s ON s.prescription_id = rx.id"
             " WHERE NOT EXISTS (SELECT 1 FROM administrations ad WHERE ad.scheduled_dose_id = d.id)"
-            " ORDER BY d.scheduled_at, d.id")).mappings().all()
+            " AND " + cond + " ORDER BY d.scheduled_at, d.id"), params).mappings().all()
         out = []
         for r in rows:
             d = dict(r)
@@ -239,6 +243,7 @@ def dose_worklist(ctx: Ctx, session: Session, *, include_upcoming_hours: int | N
 def dose_context(ctx: Ctx, session: Session, dose_id: int) -> dict:
     """كل ما يحتاجه الممرض للتحقق قبل التوثيق، مع الموانع والتحذيرات الحالية."""
     def fn(conn, user):
+        scope.dose(conn, user, dose_id)
         dose = conn.execute(text("SELECT * FROM scheduled_doses WHERE id = :d"), {"d": dose_id}).mappings().first()
         if dose is None:
             raise NotFound("الجرعة غير موجودة")

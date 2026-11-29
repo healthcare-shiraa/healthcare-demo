@@ -6,7 +6,7 @@ import streamlit as st
 from hc import prescriptions as RX
 from hc import review as RV
 from hc.labels import RX_STATUS
-from hc.ui.common import UI, alert_card, attempt, flash_and_rerun, referral_line, rx_detail, rx_summary
+from hc.ui.common import UI, alert_card, attempt, flash_and_rerun, referral_line, rx_detail, rx_summary, privacy_note
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
 
 PAGES = ["قائمة المراجعة", "المراجعات السابقة", "الإحالات"]
@@ -31,6 +31,7 @@ def _alert_actions(ui: UI, a: dict) -> None:
                 else:
                     evidence[q["id"]] = st.text_input(f"{q['seq']}) {q['text']}", key=f"q_{a['id']}_{q['id']}")
             note = st.text_input("ملاحظة إضافية (اختيارية — لا تحل محل أي شرط)", key=f"n_{a['id']}")
+            privacy_note()
             if st.form_submit_button("تسجيل التسوية", type="primary", icon=":material/verified:"):
                 ok, _ = attempt(RV.resolve_alert, ui.ctx, ui.session, a["id"], evidence=evidence, note=note)
                 if ok:
@@ -87,6 +88,7 @@ def render(ui: UI, page: str) -> None:
         with left:
             with st.form(f"approve_{rid}"):
                 note = st.text_input("ملاحظة الاعتماد (اختيارية)")
+                privacy_note()
                 if st.form_submit_button("اعتماد الوصفة", type="primary", icon=":material/check_circle:",
                                          disabled=bool(pending)):
                     ok, n = attempt(RV.approve, ui.ctx, ui.session, rid, note=note)
@@ -95,6 +97,7 @@ def render(ui: UI, page: str) -> None:
         with right:
             with st.form(f"return_{rid}"):
                 note = st.text_input("سبب الإعادة للطبيب (إلزامي)")
+                privacy_note()
                 if st.form_submit_button("إعادة للطبيب", icon=":material/undo:"):
                     ok, _ = attempt(RV.return_to_doctor, ui.ctx, ui.session, rid, note=note)
                     if ok:

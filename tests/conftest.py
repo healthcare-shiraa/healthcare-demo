@@ -27,12 +27,33 @@ from hc.db import make_engine  # noqa: E402
 from hc.schema import APP_GRANTS, grant_app_role, init_database, run_sql_script  # noqa: E402
 
 AUDIT_KEY = b"test-audit-key-0123456789abcdef-XYZ"
-PASSWORD = "Test-Password-123"
+# كلمة سر حسابات الاختبار: عشوائية عند كل تشغيل (كانت قيمة ثابتة منشورة؛ بصمتها باقية في قائمة الحماية
+# hc/known_test_secrets.py لأنها في تاريخ المستودع العام، ويتحقق K8 من بقائها).
+import secrets as _secrets_pw  # noqa: E402
+PASSWORD = "Pw-" + _secrets_pw.token_urlsafe(16)
 # قواعد بيئة demo في الاختبارات: قيم تُولَّد عشوائيًا عند كل تشغيل (ليست ثوابت منشورة)،
 # لأن النظام يرفض ثوابت الاختبار المعروفة في بيئة demo.
 import secrets as _secrets  # noqa: E402
 DEMO_AUDIT_KEY = ("demo-" + _secrets.token_urlsafe(32)).encode()
 DEMO_PASSWORD = "Dm-" + _secrets.token_urlsafe(18)
+# كلمات سر الحسابات التجريبية في الاختبارات: تُولَّد عشوائيًا عند كل تشغيل، فلا توجد قيمة ثابتة في المستودع.
+TRIAL_PW = {r: "Tp-" + _secrets.token_urlsafe(16) for r in ("registration", "doctor", "pharmacist", "nurse")}
+
+
+@pytest.fixture
+def password_registered_as_known(monkeypatch):
+    """يُدرج بصمة PASSWORD العشوائية في قائمة قيم الاختبار المعروفة طوال الاختبار فقط،
+    لاختبار آلية الرفض في demo بالمسار نفسه دون قيمة ثابتة في المستودع. لا يغيّر القائمة الحقيقية."""
+    import hashlib
+    from hc import known_test_secrets as kts
+    monkeypatch.setattr(kts, "_KNOWN_TEST_SECRET_SHA256",
+                        kts._KNOWN_TEST_SECRET_SHA256 | {hashlib.sha256(PASSWORD.encode()).hexdigest()})
+    return PASSWORD
+
+
+def random_secret(prefix: str = "Rnd-") -> str:
+    """قيمة عشوائية (مثلًا كلمة سر خاطئة عمدًا) بطول مقبول، مختلفة في كل استدعاء."""
+    return prefix + _secrets.token_urlsafe(16)
 
 
 def creds_for(env: str) -> tuple[bytes, str]:

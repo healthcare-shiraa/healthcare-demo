@@ -11,7 +11,7 @@ from hc import prescriptions as RX
 from hc import reference as REF
 from hc.labels import DOSE_STATUS, RX_STATUS
 from hc.timefmt import local_to_utc
-from hc.ui.common import UI, attempt, dose_chip, flash_and_rerun, rx_detail, rx_summary
+from hc.ui.common import UI, attempt, dose_chip, flash_and_rerun, rx_detail, rx_summary, privacy_note
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
 
 PAGES = ["جدول الإعطاء", "الوصفات السارية"]
@@ -72,6 +72,7 @@ def _document(ui: UI, dose: dict) -> None:
             rnote = st.text_input("ملاحظة الإحالة (اختيارية)")
             kw = dict(not_given_reason_id=rid, reason_text=rtext, create_referral=ref, referral_note=rnote)
         late = st.text_input("سبب التأخير (إلزامي إذا كان التوثيق بعد نهاية النافذة الزمنية)")
+        privacy_note()
         if st.form_submit_button("توثيق", type="primary", icon=":material/assignment_turned_in:"):
             ok, res = attempt(AD.record_administration, ui.ctx, ui.session, dose["id"], verified_mrn=mrn,
                               verified_medication=vm, verified_pharmacist_decision=vp, outcome=outcome,

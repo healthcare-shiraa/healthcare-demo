@@ -1,4 +1,9 @@
-"""K: ثوابت الاختبار المنشورة (كلمات سر ومفاتيح) مرفوضة في بيئة العرض demo."""
+"""K: ثوابت الاختبار المنشورة (كلمات سر ومفاتيح) مرفوضة في بيئة العرض demo.
+
+PASSWORD في conftest صار عشوائيًا عند كل تشغيل. الاختبارات التي تثبت رفضه (K2، K3، K5) تستخدم fixture
+password_registered_as_known التي تُدرج بصمته في القائمة مؤقتًا، فتُختبر آلية الرفض نفسها بالتأكيدات نفسها.
+القيمة الثابتة القديمة ما زالت محمية في القائمة الحقيقية (K8).
+"""
 import ast
 import os
 import subprocess
@@ -28,7 +33,7 @@ def test_K1_test_audit_key_refused_as_demo_key():
                         "HC_TEST_AUDIT_HMAC_KEY": AUDIT_KEY.decode()}).env == "test"
 
 
-def test_K2_test_passwords_refused_for_demo_accounts(tmp_path):
+def test_K2_test_passwords_refused_for_demo_accounts(tmp_path, password_registered_as_known):
     db = make_sqlite_db(tmp_path, name="demo.db", env="demo")
     for pw in (PASSWORD, "First-Account-Pass-789", "Brand-New-Pass-456"):
         with pytest.raises(ValidationFailed) as ei:
@@ -44,7 +49,8 @@ def test_K2_test_passwords_refused_for_demo_accounts(tmp_path):
     assert db.count("audit_log", "action='admin.user_create' AND outcome='validation_error'") == 3
 
 
-def test_K3_test_passwords_still_allowed_in_test_env(tmp_path):
+def test_K3_test_passwords_still_allowed_in_test_env(tmp_path, password_registered_as_known):
+    assert is_known_test_secret(PASSWORD)  # مُدرجة كقيمة معروفة، ومع ذلك مقبولة في بيئة test
     db = make_sqlite_db(tmp_path)
     admin_users.create_user(db.admin, operator="pytest", username="rn.y", full_name="ممرض", role="nurse",
                             password=PASSWORD)
@@ -68,7 +74,7 @@ def test_K4_test_anchor_key_refused_in_demo(tmp_path):
 
 
 @pytest.mark.skipif(not PG_SUPER, reason="يتطلب PostgreSQL")
-def test_K5_test_password_refused_for_app_role_in_demo(pg_roles):
+def test_K5_test_password_refused_for_app_role_in_demo(pg_roles, password_registered_as_known):
     from create_app_role import create_role
     role = f"hc_app_{uuid.uuid4().hex[:8]}"
     with pytest.raises(ValueError, match="الاختبار"):
@@ -109,3 +115,14 @@ def test_K7_guard_module_stores_hashes_not_values():
     for _, _, v in _secret_literals():
         text_v = v.decode() if isinstance(v, bytes) else v
         assert text_v not in src
+
+
+# بصمة SHA-256 لقيمة كلمة السر الثابتة القديمة التي كانت في conftest (منشورة في تاريخ المستودع العام).
+OLD_FIXED_VALUE_SHA256 = "35559c13b6d7167cb053b83b48d60e008baaa4f7f4cc055fcd25dd306f8b3efa"
+
+
+def test_K8_old_published_test_password_still_refused():
+    """إزالة القيمة من الاختبارات لا تزيل حمايتها: ما زالت في القائمة الحقيقية فتُرفض في demo."""
+    from hc import known_test_secrets as kts
+    assert OLD_FIXED_VALUE_SHA256 in kts._KNOWN_TEST_SECRET_SHA256
+    assert len(kts._KNOWN_TEST_SECRET_SHA256) == 11   # لم تُحذف أي بصمة من القائمة

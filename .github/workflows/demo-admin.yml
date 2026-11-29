@@ -17,6 +17,7 @@ on:
           - init-database
           - load-illustrative-rules
           - create-demo-accounts
+          - create-trial-accounts
           - verify-audit
           - deactivate-user
       username:
@@ -96,6 +97,23 @@ jobs:
           printf '%s\n' "$PW_DOC" | python scripts/manage_users.py create --username dr.demo --full-name "د. خالد (طبيب)" --role doctor --operator "$IN_OPERATOR" --password-stdin
           printf '%s\n' "$PW_PH"  | python scripts/manage_users.py create --username ph.demo --full-name "د. منى (صيدلانية سريرية)" --role pharmacist --operator "$IN_OPERATOR" --password-stdin
           printf '%s\n' "$PW_RN"  | python scripts/manage_users.py create --username rn.demo --full-name "أحمد (ممرض)" --role nurse --operator "$IN_OPERATOR" --password-stdin
+
+      # الحسابات التجريبية العامة للزوار (try.reg / try.dr / try.ph / try.rn)، منفصلة عن حسابات الفريق أعلاه.
+      # يجب أن تكون القيم نفسها مضبوطة في أسرار Streamlit بالأسماء نفسها ليعمل زر «جرّب كـ…».
+      # آمنة لإعادة التشغيل: الحساب الموجود مسبقًا لا يتغير.
+      - name: create-trial-accounts
+        if: inputs.action == 'create-trial-accounts'
+        env:
+          TPW_REG: ${{ secrets.HC_DEMO_TRIAL_PW_REGISTRATION }}
+          TPW_DOC: ${{ secrets.HC_DEMO_TRIAL_PW_DOCTOR }}
+          TPW_PH: ${{ secrets.HC_DEMO_TRIAL_PW_PHARMACIST }}
+          TPW_RN: ${{ secrets.HC_DEMO_TRIAL_PW_NURSE }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$TPW_REG" | python scripts/manage_users.py create-trial --role registration --operator "$IN_OPERATOR" --password-stdin --skip-existing
+          printf '%s\n' "$TPW_DOC" | python scripts/manage_users.py create-trial --role doctor --operator "$IN_OPERATOR" --password-stdin --skip-existing
+          printf '%s\n' "$TPW_PH"  | python scripts/manage_users.py create-trial --role pharmacist --operator "$IN_OPERATOR" --password-stdin --skip-existing
+          printf '%s\n' "$TPW_RN"  | python scripts/manage_users.py create-trial --role nurse --operator "$IN_OPERATOR" --password-stdin --skip-existing
 
       - name: verify-audit
         if: inputs.action == 'verify-audit'
