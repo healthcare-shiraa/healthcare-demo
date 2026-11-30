@@ -1,7 +1,7 @@
 # فرع trial-deploy فقط: إعداد قاعدة «النسخة التجريبية المستقلة» لا قاعدة الإنتاج.
 # يُشغَّل يدويًا بـ: gh workflow run demo-admin.yml --ref trial-deploy -f action=... -f operator=...
-# لا يستخدم بيئة demo ولا أسرار HC_DEMO_* المضبوطة في GitHub إطلاقًا؛ يقرأ أسرار HC_TRIAL_* فقط،
-# ويتوقف قبل أي اتصال إذا كان أي منها فارغًا (فلا يمكن أن يرجع بالخطأ إلى قاعدة الإنتاج).
+# لا يستخدم بيئة demo ولا أسرار HC_DEMO_* المضبوطة في GitHub؛ يقرأ سرًّا واحدًا HC_TRIAL_BUNDLE،
+# ويتوقف قبل أي اتصال إذا نقص أو طابق الإنتاج.
 # أمان المدخلات: تُمرَّر كمتغيرات بيئة وتُفحص بنمط صارم، ولا تُدرج داخل نص الأوامر.
 name: demo-admin
 
@@ -34,60 +34,67 @@ jobs:
       HC_ENV: demo
       HC_DISPLAY_TZ: Asia/Aden
       HC_DEMO_ALLOW_ILLUSTRATIVE_RULES: "true"
-      HC_DEMO_DATABASE_URL: ${{ secrets.HC_TRIAL_DATABASE_URL }}
-      HC_DEMO_ADMIN_DATABASE_URL: ${{ secrets.HC_TRIAL_ADMIN_DATABASE_URL }}
-      HC_DEMO_AUDIT_HMAC_KEY: ${{ secrets.HC_TRIAL_AUDIT_HMAC_KEY }}
       IN_ACTION: ${{ inputs.action }}
       IN_OPERATOR: ${{ inputs.operator }}
     steps:
-      - name: validate-inputs-and-secrets
+      - name: validate-inputs
         shell: bash
-        env:
-          S1: ${{ secrets.HC_TRIAL_DATABASE_URL }}
-          S2: ${{ secrets.HC_TRIAL_ADMIN_DATABASE_URL }}
-          S3: ${{ secrets.HC_TRIAL_AUDIT_HMAC_KEY }}
-          S4: ${{ secrets.HC_TRIAL_APP_ROLE_PASSWORD }}
-          S5: ${{ secrets.HC_TRIAL_PW_REGISTRATION }}
-          S6: ${{ secrets.HC_TRIAL_PW_DOCTOR }}
-          S7: ${{ secrets.HC_TRIAL_PW_PHARMACIST }}
-          S8: ${{ secrets.HC_TRIAL_PW_NURSE }}
-          PROD_URL: ${{ secrets.HC_DEMO_DATABASE_URL }}
-          PROD_ADMIN: ${{ secrets.HC_DEMO_ADMIN_DATABASE_URL }}
         run: |
           set -euo pipefail
           if ! printf '%s' "$IN_OPERATOR" | grep -Pq '^[\p{L}\p{N} ._-]{2,60}$'; then
             echo "::error::اسم المنفّذ غير صالح"; exit 1
           fi
-          for v in S1 S2 S3 S4 S5 S6 S7 S8; do
-            if [ -z "${!v}" ]; then echo "::error::سر HC_TRIAL_* ناقص ($v)؛ توقف قبل أي اتصال"; exit 1; fi
-          done
-          # حماية إضافية: إن كانت أسرار الإنتاج مرئية لهذا التشغيل، يجب ألا تساويها أسرار النسخة التجريبية
-          if [ -n "$PROD_URL" ] && [ "$S1" = "$PROD_URL" ]; then echo "::error::رابط التطبيق يطابق الإنتاج"; exit 1; fi
-          if [ -n "$PROD_ADMIN" ] && [ "$S2" = "$PROD_ADMIN" ]; then echo "::error::رابط المالك يطابق الإنتاج"; exit 1; fi
 
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # سر واحد فقط (HC_TRIAL_BUNDLE) يولّده make_trial_secrets.py على جهاز المالك.
+      # يُفكّ هنا إلى متغيرات بيئة مخفية في السجلات. لا يُستخدم أي سر HC_DEMO_* من GitHub.
+      - name: load-trial-bundle
+        shell: bash
+        env:
+          BUNDLE: ${{ secrets.HC_TRIAL_BUNDLE }}
+          PROD_URL: ${{ secrets.HC_DEMO_DATABASE_URL }}
+          PROD_ADMIN: ${{ secrets.HC_DEMO_ADMIN_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BUNDLE" ]; then echo "::error::السر HC_TRIAL_BUNDLE غير موجود؛ توقف قبل أي اتصال"; exit 1; fi
+          python - <<'PY'
+          import os, sys, tomllib
+          need = ["HC_DEMO_ADMIN_DATABASE_URL", "APP_ROLE_PASSWORD", "HC_DEMO_DATABASE_URL", "HC_DEMO_AUDIT_HMAC_KEY",
+                  "HC_DEMO_TRIAL_PW_REGISTRATION", "HC_DEMO_TRIAL_PW_DOCTOR", "HC_DEMO_TRIAL_PW_PHARMACIST", "HC_DEMO_TRIAL_PW_NURSE"]
+          try:
+              d = tomllib.loads(os.environ["BUNDLE"])
+          except tomllib.TOMLDecodeError:
+              print("::error::محتوى HC_TRIAL_BUNDLE ليس بالصيغة المتوقعة"); sys.exit(1)
+          miss = [k for k in need if not str(d.get(k, "")).strip()]
+          if miss:
+              print("::error::قيم ناقصة في HC_TRIAL_BUNDLE: " + ", ".join(miss)); sys.exit(1)
+          for k, prod in (("HC_DEMO_DATABASE_URL", "PROD_URL"), ("HC_DEMO_ADMIN_DATABASE_URL", "PROD_ADMIN")):
+              if os.environ.get(prod) and d[k] == os.environ[prod]:
+                  print(f"::error::{k} يطابق الإنتاج؛ توقف"); sys.exit(1)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              for k in need:
+                  v = str(d[k])
+                  print(f"::add-mask::{v}")
+                  f.write(f"{k}={v}\n")
+          PY
+
       - run: pip install -r requirements.txt
 
       - name: setup-trial
         if: inputs.action == 'setup-trial'
-        env:
-          APP_ROLE_PASSWORD: ${{ secrets.HC_TRIAL_APP_ROLE_PASSWORD }}
-          TPW_REG: ${{ secrets.HC_TRIAL_PW_REGISTRATION }}
-          TPW_DOC: ${{ secrets.HC_TRIAL_PW_DOCTOR }}
-          TPW_PH: ${{ secrets.HC_TRIAL_PW_PHARMACIST }}
-          TPW_RN: ${{ secrets.HC_TRIAL_PW_NURSE }}
         run: |
           set -euo pipefail
           python scripts/create_app_role.py --role hc_app
           python scripts/init_db.py --app-role hc_app
           python scripts/load_demo_illustrative.py --operator "$IN_OPERATOR"
-          printf '%s\n' "$TPW_REG" | python scripts/manage_users.py create-trial --role registration --operator "$IN_OPERATOR" --password-stdin --skip-existing
-          printf '%s\n' "$TPW_DOC" | python scripts/manage_users.py create-trial --role doctor --operator "$IN_OPERATOR" --password-stdin --skip-existing
-          printf '%s\n' "$TPW_PH"  | python scripts/manage_users.py create-trial --role pharmacist --operator "$IN_OPERATOR" --password-stdin --skip-existing
-          printf '%s\n' "$TPW_RN"  | python scripts/manage_users.py create-trial --role nurse --operator "$IN_OPERATOR" --password-stdin --skip-existing
+          for r in REGISTRATION DOCTOR PHARMACIST NURSE; do
+            v="HC_DEMO_TRIAL_PW_$r"
+            printf '%s\n' "${!v}" | python scripts/manage_users.py create-trial --role "${r,,}" --operator "$IN_OPERATOR" --password-stdin --skip-existing
+          done
           python scripts/verify_audit.py verify
 
       - name: verify-audit
