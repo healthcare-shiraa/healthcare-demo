@@ -99,6 +99,13 @@ footer, [data-testid="stStatusWidget"], [data-testid="stDecoration"] { display: 
 .hc-card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:12px; }
 .hc-card h3 { font-size:16px; margin:0 0 10px; color:var(--ink); display:flex; align-items:center; gap:8px; }
 .hc-section { font-size:15px; font-weight:700; color:var(--ink); margin: 18px 0 8px; display:flex; gap:8px; align-items:center; }
+.hc-bars { background:#fff; border:1px solid var(--line, #E4E7EC); border-radius:12px; padding:12px 14px; margin:6px 0 12px; }
+.hc-bars .h { font-weight:600; color:var(--ink); margin-bottom:8px; font-size:14.5px; }
+.hc-bars .r { display:grid; grid-template-columns: minmax(110px, 38%) 1fr 34px; align-items:center; gap:10px; margin:6px 0; }
+.hc-bars .l { color:var(--ink); font-size:13.5px; line-height:1.3; }
+.hc-bars .t { background:#F2F4F7; border-radius:6px; height:14px; overflow:hidden; display:block; }
+.hc-bars .f { display:block; height:100%; border-radius:6px; }
+.hc-bars b { font-variant-numeric: tabular-nums; color:var(--ink); text-align:left; }
 .hc-kv { display:grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 18px; }
 .hc-kv div span { display:block; color:var(--muted); font-size:12px; }
 .hc-kv div b { color:var(--ink); font-size:14.5px; font-weight:600; }

@@ -14,7 +14,7 @@ from hc.db import check_db_env, make_engine
 from hc.errors import ConfigError, DomainError, EnvironmentMismatch, OperationFailed
 from hc.reference import status_summary
 from hc.schema import missing_tables
-from hc.ui import doctor, nurse, pharmacist, registration
+from hc.ui import doctor, insights, nurse, pharmacist, registration
 from hc.scenarios import GUIDE, start_seeded_trial
 from hc.ui.common import UI, show_error
 from hc.ui.theme import LOGO, disclaimer, e, env_banner, icon, initials, inject_css, logo
@@ -213,7 +213,8 @@ env_banner(cfg.env, summary["synthetic"], summary["kind"])
 
 # التنقل مباشرة تحت الشريط العلوي والتحذير، قبل دليل التجربة، حتى لا يدفعه الدليل إلى أسفل الشاشة على الجوال
 with st.container(key="hc_nav"):
-    page = st.radio("القسم", module.PAGES, key=f"nav_{session.role}", horizontal=True, label_visibility="collapsed")
+    page = st.radio("القسم", module.PAGES + insights.pages_for(session.role), key=f"nav_{session.role}",
+                    horizontal=True, label_visibility="collapsed")
 
 if session.is_trial:
     seed = st.session_state.get("trial_seed") or {}
@@ -232,5 +233,8 @@ if session.is_trial:
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"), icon=":material/check_circle:")
 
-module.render(UI(ctx=ctx, cfg=cfg, session=session), page)
+if page in insights.pages_for(session.role):
+    insights.render(UI(ctx=ctx, cfg=cfg, session=session), page)
+else:
+    module.render(UI(ctx=ctx, cfg=cfg, session=session), page)
 disclaimer()

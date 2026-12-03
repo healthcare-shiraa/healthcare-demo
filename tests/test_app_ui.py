@@ -57,7 +57,11 @@ def test_UI2_bad_login_shows_error_and_wrong_role_cannot_see_forms(tmp_path):
     at = _login(_app(db), "nurse1")
     assert not [b for b in at.button if b.label == "حفظ المريض"]
     # عُدّل في المرحلة الثانية: كانت شاشة الممرض «قيد البناء»، والآن تظهر مساحة عمله الفعلية
-    assert [r for r in at.radio if r.label == "القسم"][0].options == ["جدول الإعطاء", "الوصفات السارية"]
+    # عُدّل مع فرع feature/zip-features (سلوك مقصود): بعد صفحتي الممرض تظهر الصفحات المشتركة للقراءة فقط
+    # (لوحة المؤشرات، سجل التنبيهات، سجل التدقيق، القواعد وحسابي). يبقى المقصود نفسه: لا صفحة لدور آخر.
+    from hc.ui import insights
+    assert [r for r in at.radio if r.label == "القسم"][0].options == (["جدول الإعطاء", "الوصفات السارية"]
+                                                                     + insights.pages_for("nurse"))
 
 
 def test_UI3_wrong_env_db_refuses_to_start(tmp_path):
