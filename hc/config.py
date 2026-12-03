@@ -27,6 +27,10 @@ class Config:
     allow_illustrative: bool = False
     # كلمات سر الحسابات التجريبية العامة (دور ← كلمة السر). تبقى في الخادم ولا تُطبع.
     trial_passwords: dict = field(default_factory=dict, repr=False, compare=False)
+    # ميزة «اشرح لي هذا التنبيه»: مفتاح Anthropic API من أسرار Streamlit فقط (HC_<ENV>_AI_API_KEY)، اختياري.
+    # بدونه تبقى الميزة معطّلة ويعمل التطبيق كما هو. لا يُطبع ولا يُسجَّل.
+    ai_api_key: str | None = field(default=None, repr=False, compare=False)
+    ai_model: str = "claude-haiku-5-5"
 
 
 def _var(env: str, name: str) -> str:
@@ -98,6 +102,11 @@ def load_config(source: Mapping[str, str], *, for_app: bool = True) -> Config:
             raise ConfigError(f"{name} يساوي قيمة من ملفات الاختبار المنشورة؛ استخدم قيمة عشوائية")
         trial[role] = pw
 
+    ai_key = (source.get(_var(env, "AI_API_KEY")) or "").strip() or None
+    if ai_key is not None and (len(ai_key) < 20 or any(c.isspace() for c in ai_key)):
+        raise ConfigError(f"{_var(env, 'AI_API_KEY')} غير صالح الشكل")
+    ai_model = (source.get(_var(env, "AI_MODEL")) or "claude-haiku-5-5").strip()
+
     return Config(env=env, database_url=url, audit_hmac_key=key.encode("utf-8"),
                   display_tz=tz, admin_database_url=admin_url, allow_illustrative=(flag == "true"),
-                  trial_passwords=trial)
+                  trial_passwords=trial, ai_api_key=ai_key, ai_model=ai_model)

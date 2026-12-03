@@ -6,7 +6,8 @@ import streamlit as st
 from hc import prescriptions as RX
 from hc import review as RV
 from hc.labels import RX_STATUS
-from hc.ui.common import UI, alert_card, attempt, flash_and_rerun, referral_line, rx_detail, rx_summary, privacy_note
+from hc.ui.common import (UI, alert_card, attempt, explain_button, flash_and_rerun, privacy_note, referral_line,
+                          rx_detail, rx_summary)
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
 
 PAGES = ["قائمة المراجعة", "المراجعات السابقة", "الإحالات"]
@@ -21,6 +22,7 @@ def _queue_table(ui: UI, rows: list[dict]) -> None:
 
 def _alert_actions(ui: UI, a: dict) -> None:
     alert_card(a)
+    explain_button(ui, a["id"], view_rx_id=a["prescription_id"], key_prefix="ai_ph")
     if a["state"] == "needs_resolution":
         with st.form(f"resolve_{a['id']}"):
             st.markdown("**تسوية التنبيه — يجب استيفاء كل شروط القاعدة:**")

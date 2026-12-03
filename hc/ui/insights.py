@@ -29,7 +29,9 @@ ACTION = {"patient.create": "تسجيل مريض", "patient.update": "تعديل
           "rx.create": "إنشاء وصفة", "rx.review": "مراجعة الصيدلي", "rx.recheck": "إعادة الفحص",
           "rx.stop": "إيقاف وصفة", "rx.read": "قراءة وصفة (مرفوضة)", "alert.resolve": "تسوية تنبيه",
           "alert.acknowledge": "إقرار بتنبيه", "dose.document": "توثيق جرعة", "dose.read": "قراءة جرعة (مرفوضة)",
-          "referral.close": "إغلاق إحالة", "referral.read": "قراءة إحالة (مرفوضة)"}
+          "referral.close": "إغلاق إحالة", "referral.read": "قراءة إحالة (مرفوضة)",
+          "ai.explain": "طلب شرح من الذكاء الاصطناعي",
+          "ai.explain_result": "نتيجة شرح الذكاء الاصطناعي"}
 POLICY = {"dose_window_minutes": "نافذة استحقاق الجرعة (دقيقة)",
           "late_documentation_max_hours": "أقصى تأخير لتوثيق الجرعة (ساعة)",
           "max_treatment_days": "أقصى مدة للوصفة (يوم)",

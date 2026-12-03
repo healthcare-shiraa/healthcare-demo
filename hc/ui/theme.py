@@ -99,6 +99,11 @@ footer, [data-testid="stStatusWidget"], [data-testid="stDecoration"] { display: 
 .hc-card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:12px; }
 .hc-card h3 { font-size:16px; margin:0 0 10px; color:var(--ink); display:flex; align-items:center; gap:8px; }
 .hc-section { font-size:15px; font-weight:700; color:var(--ink); margin: 18px 0 8px; display:flex; gap:8px; align-items:center; }
+.hc-ai { border:1px solid #84CAFF; background:#EFF8FF; border-radius:12px; padding:10px 14px; margin:4px 0 12px; }
+.hc-ai.fb { border-color:#FEC84B; background:#FFFAEB; }
+.hc-ai .lb { display:flex; gap:6px; align-items:flex-start; font-size:12.5px; color:#175CD3; font-weight:600; margin-bottom:6px; }
+.hc-ai.fb .lb { color:#B54708; }
+.hc-ai .tx { white-space:pre-line; color:var(--ink); font-size:14px; line-height:1.75; }
 .hc-bars { background:#fff; border:1px solid var(--line, #E4E7EC); border-radius:12px; padding:12px 14px; margin:6px 0 12px; }
 .hc-bars .h { font-weight:600; color:var(--ink); margin-bottom:8px; font-size:14.5px; }
 .hc-bars .r { display:grid; grid-template-columns: minmax(110px, 38%) 1fr 34px; align-items:center; gap:10px; margin:6px 0; }
@@ -335,7 +340,7 @@ def env_banner(env: str, synthetic: bool, kind: str | None = None) -> None:
 
 def disclaimer() -> None:
     st.markdown('<div class="hc-disclaimer">نموذج أولي تعليمي · بيانات اصطناعية فقط · ليس نظامًا سريريًا معتمدًا · '
-                'لا يستخدم الذكاء الاصطناعي في أي قرار</div>', unsafe_allow_html=True)
+                'الذكاء الاصطناعي يشرح التنبيهات فقط ولا يتخذ أي قرار</div>', unsafe_allow_html=True)
 
 
 def empty(text_: str) -> None:

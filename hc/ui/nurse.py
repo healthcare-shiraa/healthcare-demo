@@ -11,7 +11,7 @@ from hc import prescriptions as RX
 from hc import reference as REF
 from hc.labels import DOSE_STATUS, RX_STATUS
 from hc.timefmt import local_to_utc
-from hc.ui.common import UI, attempt, dose_chip, flash_and_rerun, rx_detail, rx_summary, privacy_note
+from hc.ui.common import UI, attempt, dose_chip, explain_button, flash_and_rerun, privacy_note, rx_detail, rx_summary
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
 
 PAGES = ["جدول الإعطاء", "الوصفات السارية"]
@@ -40,6 +40,10 @@ def _document(ui: UI, dose: dict) -> None:
                    + (f" — {d['review']['note']}" if d["review"]["note"] else ""))
     for b in ctxd["blocks"]:
         alert_box("critical", "يُمنع توثيق الإعطاء الآن", b, "يمكن توثيق «لم تُعطَ» مع السبب.", ic="block")
+    # شرح تنبيهات المنع الحرجة غير المسوّاة (على هذه الوصفة أو على وصفة أحدث تشير إليها)
+    for a in ([x for x in d["alerts"] if x["severity"] == "critical" and x["state"] != "resolved"]
+              + [x for x in d["incoming_alerts"] if x["severity"] == "critical" and not x["resolved"]]):
+        explain_button(ui, a["id"], view_rx_id=dose["prescription_id"], key_prefix=f"ai_nu{dose['id']}")
     for wmsg in ctxd["warnings"]:
         alert_box("warning", "تحذير (لا يمنع التوثيق، ويُحفظ معه)", wmsg)
 

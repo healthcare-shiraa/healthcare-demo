@@ -170,12 +170,14 @@ def rx_detail(ui: UI, rx_id: int, *, show_audit: bool = True) -> dict | None:
                   foot="غياب التنبيه لا يعني أن الدواء آمن؛ الفحص يقتصر على القواعد المحمّلة.", ic="info")
     for a in d["alerts"]:
         alert_card(a)
+        explain_button(ui, a["id"], view_rx_id=rx_id, key_prefix=f"ai_rx{rx_id}")
     for a in d["incoming_alerts"]:
         resolved = "سُوّي" if a["resolved"] else "غير محلول"
         alert_box("critical" if a["severity"] == "critical" and not a["resolved"] else "info",
                   f"تنبيه على وصفة أحدث يشير إلى هذه الوصفة: {a['code']} ({resolved})",
                   f"الوصفة رقم {a['prescription_id']} ({a['other_medication']}) — {a['alert_text']}",
                   f"أثره على جرعات هذه الوصفة: {EXISTING_RX_POLICY[a['existing_rx_policy']]}")
+        explain_button(ui, a["id"], view_rx_id=rx_id, key_prefix=f"ai_rx{rx_id}")
     section("قرار الصيدلي", "shield")
     if d["review"]:
         r = d["review"]
@@ -206,3 +208,53 @@ def referral_line(ui: UI, r: dict) -> str:
     if r.get("closure_action"):
         base += f" · أُغلقت: {REFERRAL_ACTION[r['closure_action']]}"
     return base
+
+
+# ---------------------------------------------------------------- «اشرح لي هذا التنبيه» (ذكاء اصطناعي، تفسيري فقط)
+
+AI_REASON = {"service_error": "تعذّر الاتصال بخدمة الذكاء الاصطناعي", "rate_limited": "بلغت طلبات الشرح حدها لهذه الساعة",
+             "forbidden_content": "رُفض المخرج لأنه تضمّن محتوى غير مسموح (جرعة أو بديل أو توصية)",
+             "rule_code_missing": "رُفض المخرج لأنه لم يذكر رمز القاعدة",
+             "other_rule_mentioned": "رُفض المخرج لأنه ذكر قاعدة أخرى",
+             "unknown_medication_or_allergen": "رُفض المخرج لأنه ذكر دواءً أو حساسية خارج التنبيه",
+             "format": "رُفض المخرج لأن صيغته غير مكتملة", "too_long": "رُفض المخرج لطوله", "empty": "المخرج فارغ",
+             "busy": "النظام مشغول الآن", "ui_error": "تعذّر الشرح الآلي"}
+
+
+def explain_button(ui: UI, alert_id: int, *, view_rx_id: int | None = None, key_prefix: str = "ai") -> None:
+    """زر الشرح تحت التنبيه. القرار يبقى للقاعدة والصيدلي؛ الزر لا يغيّر شيئًا."""
+    from hc import ai_explain as AX
+    if not ui.cfg.ai_api_key:
+        st.caption(":material/smart_toy: «اشرح لي هذا التنبيه» بالذكاء الاصطناعي غير مفعّل في هذه النسخة "
+                   "(لا يوجد مفتاح API في إعدادات الخادم).")
+        return
+    k = f"{key_prefix}_{alert_id}"
+    if st.button("اشرح لي هذا التنبيه", key=f"{k}_btn", icon=":material/smart_toy:",
+                 help="شرح مبسّط بحسب دورك يولّده نموذج ذكاء اصطناعي من حقول القاعدة فقط، دون بيانات المريض."):
+        try:
+            with st.spinner("نطلب الشرح…"):
+                st.session_state[k] = AX.explain(ui.ctx, ui.session, ui.cfg, alert_id, view_rx_id=view_rx_id)
+        except AX.ExplainUnavailable as err:
+            st.session_state[k] = err
+        except (DomainError, OperationFailed) as err:
+            show_error(err)
+        except Exception:  # noqa: BLE001 — أي خطأ غير متوقع في الميزة لا يُسقط الصفحة ولا يعرض تفاصيل داخلية
+            st.session_state[k] = "ui_error"
+    res = st.session_state.get(k)
+    if res is None:
+        return
+    if isinstance(res, Exception):
+        st.caption(str(res))
+        return
+    if res == "ui_error":
+        st.caption("تعذّر الشرح الآلي الآن. التنبيه وقرارات النظام أعلاه كما هي.")
+        return
+    if res.source == "ai":
+        label = AX.AI_LABEL if res.real_model else "مخرج نموذج وهمي للاختبار فقط — ليس ذكاءً اصطناعيًا."
+        st.markdown(f'<div class="hc-ai"><div class="lb">{icon("info", 16, "#175CD3")}{e(label)}</div>'
+                    f'<div class="tx">{e(res.text)}</div></div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="hc-ai fb"><div class="lb">{icon("alert", 16, "#B54708")}'
+                    f'{e(AI_REASON.get(res.reason, "تعذّر الشرح الآلي"))} — يُعرض نص القاعدة الأصلي بدلًا منه '
+                    f'(ليس شرحًا من الذكاء الاصطناعي).</div><div class="tx">{e(res.text)}</div></div>',
+                    unsafe_allow_html=True)
