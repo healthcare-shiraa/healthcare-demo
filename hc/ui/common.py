@@ -213,24 +213,25 @@ def referral_line(ui: UI, r: dict) -> str:
 # ---------------------------------------------------------------- «اشرح لي هذا التنبيه» (ذكاء اصطناعي، تفسيري فقط)
 
 AI_REASON = {"service_error": "تعذّر الاتصال بخدمة الذكاء الاصطناعي", "rate_limited": "بلغت طلبات الشرح حدها لهذه الساعة",
+             "provider_rate_limited": "بلغت الخدمة المجانية للمزوّد حدها الآن",
+             "model_unavailable": "النموذج المحدد غير متاح في حساب المزوّد",
              "forbidden_content": "رُفض المخرج لأنه تضمّن محتوى غير مسموح (جرعة أو بديل أو توصية)",
              "rule_code_missing": "رُفض المخرج لأنه لم يذكر رمز القاعدة",
              "other_rule_mentioned": "رُفض المخرج لأنه ذكر قاعدة أخرى",
-             "unknown_medication_or_allergen": "رُفض المخرج لأنه ذكر دواءً أو حساسية خارج التنبيه",
+             "unknown_medication_or_allergen": "رُفض المخرج لأنه ذكر اسم دواء أو حساسية",
              "format": "رُفض المخرج لأن صيغته غير مكتملة", "too_long": "رُفض المخرج لطوله", "empty": "المخرج فارغ",
-             "busy": "النظام مشغول الآن", "ui_error": "تعذّر الشرح الآلي"}
+             "not_arabic": "رُفض المخرج لأنه ليس بالعربية", "busy": "النظام مشغول الآن", "ui_error": "تعذّر الشرح الآلي"}
 
 
 def explain_button(ui: UI, alert_id: int, *, view_rx_id: int | None = None, key_prefix: str = "ai") -> None:
     """زر الشرح تحت التنبيه. القرار يبقى للقاعدة والصيدلي؛ الزر لا يغيّر شيئًا."""
     from hc import ai_explain as AX
-    if not ui.cfg.ai_api_key:
-        st.caption(":material/smart_toy: «اشرح لي هذا التنبيه» بالذكاء الاصطناعي غير مفعّل في هذه النسخة "
-                   "(لا يوجد مفتاح API في إعدادات الخادم).")
+    if not getattr(ui.cfg, "ai_api_key", None) or not getattr(ui.cfg, "ai_model", None):
+        st.caption(":material/smart_toy: «اشرح لي هذا التنبيه»: " + AX.disabled_message(ui.cfg))
         return
     k = f"{key_prefix}_{alert_id}"
     if st.button("اشرح لي هذا التنبيه", key=f"{k}_btn", icon=":material/smart_toy:",
-                 help="شرح مبسّط بحسب دورك يولّده نموذج ذكاء اصطناعي من حقول القاعدة فقط، دون بيانات المريض."):
+                 help="شرح مبسّط بحسب دورك يولّده نموذج ذكاء اصطناعي عبر Groq من حقائق القاعدة وسير العمل فقط، دون بيانات المريض أو الوصفة."):
         try:
             with st.spinner("نطلب الشرح…"):
                 st.session_state[k] = AX.explain(ui.ctx, ui.session, ui.cfg, alert_id, view_rx_id=view_rx_id)
@@ -250,7 +251,7 @@ def explain_button(ui: UI, alert_id: int, *, view_rx_id: int | None = None, key_
         st.caption("تعذّر الشرح الآلي الآن. التنبيه وقرارات النظام أعلاه كما هي.")
         return
     if res.source == "ai":
-        label = AX.AI_LABEL if res.real_model else "مخرج نموذج وهمي للاختبار فقط — ليس ذكاءً اصطناعيًا."
+        label = AX.ai_label(res.model) if res.real_model else "مخرج نموذج وهمي للاختبار فقط — ليس ذكاءً اصطناعيًا."
         st.markdown(f'<div class="hc-ai"><div class="lb">{icon("info", 16, "#175CD3")}{e(label)}</div>'
                     f'<div class="tx">{e(res.text)}</div></div>', unsafe_allow_html=True)
     else:

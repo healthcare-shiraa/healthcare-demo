@@ -15,7 +15,8 @@ from test_ai_explain import FakeModel
 from hc.trial import SYNTHETIC_NAMES
 from test_app_ui_trial import _app, _btn, _db
 
-DUMMY_KEY = "test-not-a-real-key-" + "x" * 20
+DUMMY_KEY = "gsk_test-not-a-real-key-" + "x" * 20
+DUMMY_MODEL = "test-org/test-model"
 
 
 def _nav(at, page):
@@ -39,7 +40,8 @@ def _pharmacist(tmp_path, key=True):
     db = _db(tmp_path)
     at = _app(db)
     if key:
-        at.secrets["HC_TEST_AI_API_KEY"] = DUMMY_KEY
+        at.secrets["HC_TEST_GROQ_API_KEY"] = DUMMY_KEY
+        at.secrets["HC_TEST_GROQ_MODEL"] = DUMMY_MODEL
     at.run()
     _btn(at, "جرّب كصيدلي").click().run()
     _nav(at, "قائمة المراجعة")
@@ -63,7 +65,7 @@ def test_UIA2_pharmacist_explains_and_label_is_honest_for_fake(tmp_path, fake):
     assert not at.exception
     txt = _md(at)
     assert "مخرج نموذج وهمي للاختبار فقط — ليس ذكاءً اصطناعيًا" in txt
-    assert AX.AI_LABEL not in txt                                       # لا يُوسَم الوهمي ذكاءً اصطناعيًا
+    assert "المزوّد: Groq" not in txt and "شرح مولَّد بالذكاء الاصطناعي" not in txt   # لا يُوسَم الوهمي ذكاءً اصطناعيًا
     assert "لماذا ظهر التنبيه" in txt and len(fake["m"].calls) == 1
 
 
@@ -81,7 +83,8 @@ def test_UIA3_service_failure_shows_rule_text_and_decisions_remain(tmp_path, fak
 def test_UIA4_nurse_and_doctor_see_button_where_alerts_are(tmp_path, fake):
     db = _db(tmp_path)
     at = _app(db)
-    at.secrets["HC_TEST_AI_API_KEY"] = DUMMY_KEY
+    at.secrets["HC_TEST_GROQ_API_KEY"] = DUMMY_KEY
+    at.secrets["HC_TEST_GROQ_MODEL"] = DUMMY_MODEL
     at.run()
     _btn(at, "جرّب كممرض").click().run()
     _nav(at, "جدول الإعطاء")
@@ -117,3 +120,40 @@ def test_UIA5_unexpected_error_in_feature_does_not_break_page(tmp_path, fake, mo
     txt = _md(at)
     assert "تعذّر الشرح الآلي الآن" in txt and "unexpected internal error" not in txt   # لا تفاصيل داخلية
     assert [b for b in at.button if b.label == "إعادة للطبيب"]          # القرارات متاحة
+
+
+def test_UIA6_real_client_label_names_groq_and_model(tmp_path, monkeypatch):
+    """مكتبة groq الحقيقية بناقل وهمي (بلا شبكة): الوسم يذكر المزوّد والنموذج الفعليين، ولا يذكر Claude/Anthropic."""
+    import json as _json
+
+    import groq_mock as GM
+    AX.clear_cache()
+
+    def chat(req):
+        code = _json.loads(req.content)["messages"][1]["content"].split('"الرمز": "')[1].split('"')[0]
+        return GM.httpx.Response(200, json=GM.chat_body(
+            f"لماذا ظهر التنبيه:\nأطلقت القاعدة {code} هذا التنبيه.\nماذا يمنع النظام الآن:\nيتبع النظام سياسة القاعدة.\n"
+            "الخطوة التالية في سير العمل:\nيقرر الصيدلي السريري."))
+    client = GM.real_client(GM.router(chat=chat), model=DUMMY_MODEL)
+    monkeypatch.setattr(AX, "make_client", lambda cfg: client if cfg.ai_api_key else None)
+    at = _pharmacist(tmp_path)
+    [b for b in at.button if b.label == "اشرح لي هذا التنبيه"][0].click().run()
+    assert not at.exception
+    txt = _md(at)
+    assert f"المزوّد: Groq، النموذج: {DUMMY_MODEL}" in txt and "تفسيري فقط" in txt
+    assert "Claude" not in txt and "Anthropic" not in txt
+    AX.clear_cache()
+
+
+def test_UIA7_provider_429_shows_rule_text_and_decisions_remain(tmp_path, monkeypatch):
+    import groq_mock as GM
+    AX.clear_cache()
+    client = GM.real_client(GM.router(chat=GM.err(429, "rate_limit_exceeded")), model=DUMMY_MODEL)
+    monkeypatch.setattr(AX, "make_client", lambda cfg: client if cfg.ai_api_key else None)
+    at = _pharmacist(tmp_path)
+    [b for b in at.button if b.label == "اشرح لي هذا التنبيه"][0].click().run()
+    assert not at.exception
+    txt = _md(at)
+    assert "بلغت الخدمة المجانية للمزوّد حدها الآن" in txt and "ليس شرحًا من الذكاء الاصطناعي" in txt
+    assert [b for b in at.button if b.label == "إعادة للطبيب"]
+    AX.clear_cache()

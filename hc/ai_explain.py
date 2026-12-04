@@ -1,13 +1,16 @@
-"""«اشرح لي هذا التنبيه»: شرح تفسيري بالذكاء الاصطناعي (نموذج Claude عبر Anthropic API) لتنبيه أطلقته قاعدة ثابتة.
+"""«اشرح لي هذا التنبيه»: شرح تفسيري بالذكاء الاصطناعي (نموذج مفتوح عبر Groq API، الطبقة المجانية) لتنبيه أطلقته قاعدة ثابتة.
 
 الحدود (تُفرض هنا لا في الواجهة):
 - القرار للمحرك والصيدلي وحدهما. هذه الوحدة لا تكتب في قاعدة البيانات إلا سطر سجل تدقيق واحدًا (ai.explain)،
   ولا تستدعي أي دالة تغيّر وصفة أو تنبيهًا أو تسوية أو إعطاء. اتصال النموذج يتم خارج أي معاملة.
-- ما يُرسل للنموذج هو الحد الأدنى من حقول القاعدة والتنبيه بعد التنقيح: لا اسم مريض، ولا رقم ملف، ولا عمر،
-  ولا أرقام وصفات، ولا أسماء مستخدمين، ولا أي نص حر كتبه مستخدم (ملاحظات التسوية والإعادة وغيرها).
-- مخرج النموذج يمر بمدقق آلي. أي جرعة أو بديل دوائي أو تشخيص أو توصية علاجية، أو دواء أو قاعدة ليست في
-  المدخلات، أو معرّف مريض، يُرفض فيُعرض نص القاعدة الأصلي بدلًا منه.
-- فشل الخدمة أو غياب المفتاح لا يوقف شيئًا: يُعرض نص القاعدة الأصلي ويعمل التطبيق كما هو.
+- ما يُرسل للنموذج هو حقائق القاعدة الثابتة وحقائق سير العمل الاصطناعية فقط: لا اسم مريض، ولا رقم ملف، ولا عمر،
+  ولا أرقام وصفات، ولا اسم الدواء في الوصفة، ولا الحساسية المسجلة للمريض، ولا أسماء مستخدمين، ولا أي نص حر
+  كتبه مستخدم. نوع السبب (حساسية / تداخل) يُذكر وصفًا عامًا بلا أسماء.
+- مخرج النموذج يمر بمدقق آلي. أي جرعة أو بديل دوائي أو تشخيص أو توصية علاجية، أو اسم دواء أو حساسية من الدليل،
+  أو قاعدة أخرى، أو معرّف مريض، يُرفض فيُعرض نص القاعدة الأصلي بدلًا منه.
+- فشل الخدمة أو تجاوز حدود المزوّد (429) أو عدم إتاحة النموذج أو غياب المفتاح لا يوقف شيئًا: يُعرض نص القاعدة
+  الأصلي ويعمل التطبيق كما هو، ولا يتغير أي قرار.
+- لا يُطلب أي مستوى خدمة مدفوع: service_tier="on_demand" صراحة، ومحاولة واحدة بلا إعادة.
 - لا يوجد في هذا الملف نموذج وهمي. النموذج الوهمي موجود في الاختبارات فقط.
 """
 from __future__ import annotations
@@ -35,14 +38,39 @@ log = logging.getLogger(__name__)
 
 ACTION = "ai.explain"                # سطر حجز يُكتب قبل كل طلب فعلي للنموذج (هو ما يُعدّ في الحدود)
 RESULT_ACTION = "ai.explain_result"  # سطر النتيجة: شرح، أو رجوع إلى نص القاعدة وسببه، أو استجابة مخزنة
-API_BASE_URL = "https://api.anthropic.com"
+PROVIDER = "Groq"
+API_BASE_URL = "https://api.groq.com"   # المكتبة تضيف /openai/v1 ؛ مثبّت فلا يتبع GROQ_BASE_URL من البيئة
+SERVICE_TIER = "on_demand"              # الطبقة العادية؛ لا flex ولا performance
 MAX_OUTPUT_CHARS = 1200
-MAX_TOKENS = 500
+MAX_TOKENS = 1024                # يشمل تفكير النماذج الاستدلالية إن وُجد؛ المخرج النهائي يُقص بالمدقق
 TIMEOUT_SECONDS = 15.0           # محاولة واحدة؛ أقصى انتظار للمستخدم 15 ثانية ثم نص القاعدة
-PER_SCOPE_PER_HOUR = 40          # حد التكلفة: طلبات الشرح لكل مساحة (أو لبيانات الفريق) في الساعة
-GLOBAL_PER_HOUR = 300            # سقف عام لكل المساحات معًا في الساعة (الزوار يستطيعون فتح مساحات جديدة)
-AI_LABEL = ("شرح مولَّد بالذكاء الاصطناعي (نموذج Claude من Anthropic). تفسيري فقط وليس توصية طبية، "
-            "ولا يغيّر قرار القاعدة أو الصيدلي. القواعد توضيحية وغير معتمدة سريريًا.")
+PER_SCOPE_PER_HOUR = 10          # طلبات الشرح لكل مساحة (أو لبيانات الفريق) في الساعة
+GLOBAL_PER_HOUR = 30             # سقف عام لكل المساحات: 30×24 = 720 < 1000 طلب يوميًا (الحد المجاني المعلن لأغلب نماذج Groq)
+MODEL_CHECK_TTL_SECONDS = 3600   # التحقق من إتاحة النموذج في الحساب مرة كل ساعة لكل عملية
+MODEL_UNAVAILABLE_RETRY_SECONDS = 600   # نموذج غير متاح: الميزة متوقفة 10 دقائق بلا طلبات للمزوّد ولا استهلاك للحد
+
+# رسائل تعطيل الميزة بسبب الإعدادات (hc.config.AI_DISABLED_REASONS). لا تحتوي أي قيمة من الأسرار.
+DISABLED_REASON_AR = {
+    "key_missing": "لا يوجد مفتاح Groq في إعدادات الخادم",
+    "key_empty": "مفتاح Groq في إعدادات الخادم فارغ",
+    "key_whitespace": "مفتاح Groq في إعدادات الخادم يحتوي مسافات",
+    "key_bad_format": "مفتاح Groq في إعدادات الخادم بصيغة غير صحيحة",
+    "model_missing": "لم يُحدَّد اسم النموذج في إعدادات الخادم",
+    "model_empty": "اسم النموذج في إعدادات الخادم فارغ",
+    "model_whitespace": "اسم النموذج في إعدادات الخادم يحتوي مسافات",
+    "model_bad_format": "اسم النموذج في إعدادات الخادم بصيغة غير صحيحة",
+}
+
+
+def disabled_message(cfg) -> str:
+    reason = getattr(cfg, "ai_disabled_reason", None) or "key_missing"
+    return ("الشرح بالذكاء الاصطناعي غير مفعّل في هذه النسخة ("
+            + DISABLED_REASON_AR.get(reason, "إعدادات المزوّد غير مكتملة") + "). التطبيق يعمل كما هو.")
+
+
+def ai_label(model: str | None) -> str:
+    return (f"شرح مولَّد بالذكاء الاصطناعي (المزوّد: {PROVIDER}، النموذج: {model or 'غير محدد'}). "
+            "تفسيري فقط وليس توصية طبية، ولا يغيّر قرار القاعدة أو الصيدلي. القواعد توضيحية وغير معتمدة سريريًا.")
 
 ALERT_STATE_AR = {"needs_resolution": "يحتاج تسوية بشروط القاعدة", "return_only": "إعادة إلزامية — لا يُعتمد",
                   "resolved": "سُوّي", "needs_ack": "يحتاج إقرارًا بالاطلاع", "acknowledged": "أُقرّ بالاطلاع"}
@@ -67,7 +95,7 @@ _SYSTEM = """أنت مساعد شرح داخل نموذج أولي تعليمي 
 - اقتراح جرعة أو ذكر أي رقم جرعة أو وحدة جرعة.
 - اقتراح دواء بديل، أو إيقاف دواء أو بدئه أو تغييره.
 - أي تشخيص أو توصية علاجية أو حكم على صحة القاعدة سريريًا.
-- إنشاء تنبيه جديد، أو ذكر قاعدة غير القاعدة الواردة، أو دواء غير الوارد في الحقول.
+- إنشاء تنبيه جديد، أو ذكر قاعدة غير القاعدة الواردة، أو ذكر اسم أي دواء أو مادة حساسية.
 - تغيير قرار النظام أو الإيحاء بأن الشرح يغيّره.
 
 اكتب ثلاث فقرات قصيرة بالعناوين التالية حرفيًا، ولا تتجاوز 120 كلمة في المجموع:
@@ -88,7 +116,15 @@ FORBIDDEN_PATTERNS = [
 
 
 class ExplainUnavailable(Exception):
-    """الميزة غير متاحة (لا مفتاح، أو تجاوز الحد). ليست خطأ في التطبيق."""
+    """الميزة غير متاحة (لا مفتاح أو لا نموذج محدد). ليست خطأ في التطبيق."""
+
+
+class ProviderRateLimited(Exception):
+    """المزوّد رد بـ 429 (حدود الطبقة المجانية). يؤدي إلى نص القاعدة."""
+
+
+class ModelUnavailable(Exception):
+    """النموذج المحدد غير موجود أو غير نشط في حساب Groq. يؤدي إلى نص القاعدة."""
 
 
 @dataclass
@@ -105,29 +141,94 @@ class Explanation:
 
 # ---------------------------------------------------------------- عميل النموذج
 
-class AnthropicClient:
-    """عميل Anthropic الحقيقي. المفتاح من إعدادات الخادم فقط."""
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+class GroqClient:
+    """عميل Groq الحقيقي (المكتبة الرسمية groq). المفتاح من إعدادات الخادم فقط."""
 
     is_real = True
+    provider = PROVIDER
 
     def __init__(self, api_key: str, model: str):
-        import anthropic  # استيراد متأخر: التطبيق يعمل حتى لو لم تُثبَّت المكتبة والميزة معطّلة
-        # العنوان مثبّت صراحة: لا يُعاد توجيه الطلب (ومعه المفتاح) عبر متغير بيئة مثل ANTHROPIC_BASE_URL
-        self._client = anthropic.Anthropic(api_key=api_key, base_url=API_BASE_URL, timeout=TIMEOUT_SECONDS,
-                                           max_retries=0)
+        import groq  # استيراد متأخر: التطبيق يعمل حتى لو لم تُثبَّت المكتبة والميزة معطّلة
+        self._groq = groq
+        # العنوان مثبّت صراحة: لا يُعاد توجيه الطلب (ومعه المفتاح) عبر متغير بيئة مثل GROQ_BASE_URL
+        self._client = groq.Groq(api_key=api_key, base_url=API_BASE_URL, timeout=TIMEOUT_SECONDS, max_retries=0)
         self.model = model
+        self._checked_at: float | None = None
+        self._unavailable_until: float | None = None
+
+    def _ensure_model(self) -> None:
+        """لا نفترض أن النموذج متاح: نسأل الحساب نفسه عن قائمة نماذجه (GET /openai/v1/models، بلا رموز).
+        غير موجود في القائمة أو active=false → نص القاعدة."""
+        import time
+        if self.known_unavailable():
+            raise ModelUnavailable(self.model)
+        if self._checked_at is not None and time.monotonic() - self._checked_at < MODEL_CHECK_TTL_SECONDS:
+            return
+        try:
+            listed = {m.id: m for m in self._client.models.list().data}
+        except self._groq.RateLimitError as e:
+            raise ProviderRateLimited() from e
+        m = listed.get(self.model)
+        if m is None or getattr(m, "active", True) is False:
+            self._mark_unavailable()
+            raise ModelUnavailable(self.model)
+        self._checked_at = time.monotonic()
+
+    def _mark_unavailable(self) -> None:
+        import time
+        self._checked_at = None
+        self._unavailable_until = time.monotonic() + MODEL_UNAVAILABLE_RETRY_SECONDS
+
+    def known_unavailable(self) -> bool:
+        """نموذج ثبت أنه غير متاح خلال الدقائق العشر الأخيرة: لا طلب للمزوّد ولا حجز من الحد."""
+        import time
+        return self._unavailable_until is not None and time.monotonic() < self._unavailable_until
+
+    def _extra(self) -> dict:
+        # إخفاء نص التفكير في النماذج الاستدلالية حتى لا يصل للمستخدم ولا للمدقق
+        if self.model.startswith("openai/gpt-oss"):
+            return {"include_reasoning": False, "reasoning_effort": "low"}
+        if self.model == "qwen/qwen3.8-27b":
+            # وضع التعليمات (بلا تفكير): الشرح قصير ومقيَّد، فلا حاجة لاستهلاك رموز تفكير مخفية من حد الطبقة المجانية.
+            # reasoning_effort و reasoning_format معاملان منفصلان في Groq (التعارض فقط بين include_reasoning و reasoning_format).
+            return {"reasoning_format": "hidden", "reasoning_effort": "none"}
+        if self.model.startswith("qwen/"):
+            return {"reasoning_format": "hidden"}
+        return {}
 
     def complete(self, system: str, user: str) -> str:
-        msg = self._client.messages.create(model=self.model, max_tokens=MAX_TOKENS, system=system,
-                                           messages=[{"role": "user", "content": user}])
-        return "".join(getattr(b, "text", "") for b in msg.content).strip()
+        self._ensure_model()
+        try:
+            r = self._client.chat.completions.create(
+                model=self.model, max_completion_tokens=MAX_TOKENS, temperature=0.2, service_tier=SERVICE_TIER,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}], **self._extra())
+        except self._groq.RateLimitError as e:
+            raise ProviderRateLimited() from e
+        except self._groq.NotFoundError as e:
+            self._mark_unavailable()
+            raise ModelUnavailable(self.model) from e
+        out = (r.choices[0].message.content or "") if r.choices else ""
+        return _THINK.sub("", out).strip()
 
 
-def make_client(cfg) -> AnthropicClient | None:
-    """يُنشئ العميل الحقيقي إذا وُجد مفتاح في الإعدادات، وإلا None (الميزة معطّلة). الاختبارات تستبدل هذه الدالة."""
-    if not getattr(cfg, "ai_api_key", None):
+def make_client(cfg) -> GroqClient | None:
+    """يُنشئ العميل الحقيقي إذا وُجد مفتاح ونموذج في الإعدادات، وإلا None (الميزة معطّلة). الاختبارات تستبدل هذه الدالة.
+    عميل واحد لكل (مفتاح، نموذج) في العملية حتى يُحفظ نتيجة التحقق من النموذج."""
+    if not getattr(cfg, "ai_api_key", None) or not getattr(cfg, "ai_model", None):
         return None
-    return AnthropicClient(cfg.ai_api_key, cfg.ai_model)
+    k = hashlib.sha256((cfg.ai_api_key + "\0" + cfg.ai_model).encode()).hexdigest()
+    with _clients_lock:
+        c = _clients.get(k)
+        if c is None:
+            c = _clients[k] = GroqClient(cfg.ai_api_key, cfg.ai_model)
+    return c
+
+
+_clients: dict[str, GroqClient] = {}
+_clients_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- بناء المدخلات المنقّحة
@@ -170,11 +271,12 @@ def _payload(conn, user: dict, alert_id: int, view_rx_id: int | None) -> tuple[d
         view = "التنبيه على وصفة أحدث للمريض نفسه ويشير إلى الوصفة المعروضة الآن"
     else:
         view = "التنبيه على الوصفة المعروضة الآن"
+    # لا أسماء أدوية ولا حساسيات المريض: وصف عام لنوع المطابقة فقط (الأسماء ظاهرة للمستخدم على الشاشة أصلًا)
     if a["related_allergy_id"]:
-        cause = {"النوع": "حساسية", "الدواء في الوصفة": a["medication"], "الحساسية المسجلة": a["allergen"]}
+        cause = {"النوع": "حساسية", "الوصف": "دواء في الوصفة يطابق حساسية مسجلة، وهذا الزوج من شروط القاعدة"}
     else:
-        cause = {"النوع": "تداخل دوائي", "الدواء في الوصفة التي عليها التنبيه": a["medication"],
-                 "الدواء في الوصفة الأخرى": a["other_medication"]}
+        cause = {"النوع": "تداخل دوائي",
+                 "الوصف": "دواء في الوصفة يجتمع مع دواء في وصفة أخرى للمريض نفسه، وهذا الزوج من شروط القاعدة"}
     payload = {
         "الدور": ROLES[user["role"]],
         "القاعدة": {"الرمز": a["code"], "الإصدار": a["version"], "النوع": RULE_TYPE[a["rule_type"]],
@@ -195,8 +297,7 @@ def _payload(conn, user: dict, alert_id: int, view_rx_id: int | None) -> tuple[d
     fallback = {"code": a["code"], "text": a["rule_text"], "requirements": reqs,
                 "resolution_policy": RESOLUTION_POLICY[a["resolution_policy"]],
                 "existing_rx_policy": EXISTING_RX_POLICY[a["existing_rx_policy"]]}
-    allowed = {"code": a["code"],
-               "names": {n for n in (a["medication"], a["other_medication"], a["allergen"]) if n}}
+    allowed = {"code": a["code"], "names": set()}   # لا يُقبل أي اسم دواء أو حساسية من الدليل في المخرج
     return payload, fallback | {"_allowed": allowed}
 
 
@@ -229,6 +330,12 @@ def validate(output: str, *, code: str, allowed_names: set[str], catalog: set[st
     for pat in FORBIDDEN_PATTERNS:
         if re.search(pat, output, flags=re.IGNORECASE):
             return "forbidden_content"
+    # الشرح يجب أن يكون عربيًا: الحروف اللاتينية (عدا رموز القواعد) لا تتجاوز 15٪ من الحروف
+    letters = re.sub(r"(?<![A-Za-z0-9])[A-Z]{1,3}-R\d+", "", output)
+    ar = len(re.findall(r"[\u0621-\u064A]", letters))
+    la = len(re.findall(r"[A-Za-z]", letters))
+    if ar == 0 or la > 0.15 * (ar + la):
+        return "not_arabic"
     codes = set(re.findall(r"(?<![A-Za-z0-9])[A-Z]{1,3}-R\d+(?![0-9])", output))
     if code not in codes:
         return "rule_code_missing"
@@ -296,8 +403,8 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
     payload, fb = build_request(ctx, session, alert_id, view_rx_id)
     allowed = fb.pop("_allowed")
     fallback_text = _fallback_text(fb)
-    if not getattr(cfg, "ai_api_key", None):
-        raise ExplainUnavailable("الشرح بالذكاء الاصطناعي غير مفعّل في هذه النسخة (لا يوجد مفتاح API في الإعدادات).")
+    if not getattr(cfg, "ai_api_key", None) or not getattr(cfg, "ai_model", None):
+        raise ExplainUnavailable(disabled_message(cfg))
     try:
         client = make_client(cfg)
     except Exception as e:  # noqa: BLE001 — مكتبة غير مثبّتة أو إعداد غير صالح: نص القاعدة
@@ -305,12 +412,13 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
         _record(ctx, session, alert_id, {"result": "rule_text", "reason": "service_error", "error_type": type(e).__name__})
         return Explanation(False, fallback_text, "rule_text", "service_error", payload=payload)
     if client is None:
-        raise ExplainUnavailable("الشرح بالذكاء الاصطناعي غير مفعّل في هذه النسخة (لا يوجد مفتاح API في الإعدادات).")
+        raise ExplainUnavailable(disabled_message(cfg))
     model = getattr(client, "model", None)
     real = bool(getattr(client, "is_real", False))
     system, user = render_prompt(payload)
     key = hashlib.sha256((str(model) + system + user).encode("utf-8")).hexdigest()
-    details = {"model": model, "real_model": real, "payload_sha256": key, "role": session.role}
+    details = {"provider": getattr(client, "provider", None), "model": model, "real_model": real,
+               "payload_sha256": key, "role": session.role}
 
     with _cache_lock:
         cached = _cache.get(key)
@@ -318,17 +426,24 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
         _record(ctx, session, alert_id, details | {"result": "ai", "cached": True})
         return Explanation(True, cached, "ai", model=model, cached=True, real_model=real, payload=payload)
 
+    known_unavailable = getattr(client, "known_unavailable", None)
+    if callable(known_unavailable) and known_unavailable():   # لا طلب للمزوّد ولا حجز
+        _record(ctx, session, alert_id, details | {"result": "rule_text", "reason": "model_unavailable"})
+        return Explanation(False, fallback_text, "rule_text", "model_unavailable", model, payload=payload)
+
     refused = _reserve(ctx, session, alert_id, details)
     if refused:
         _record(ctx, session, alert_id, details | {"result": "rule_text", "reason": refused})
         return Explanation(False, fallback_text, "rule_text", refused, model, payload=payload)
     try:
         out = client.complete(system, user)
-    except Exception as e:  # noqa: BLE001 — مهلة، أو حد استخدام، أو خطأ مصادقة أو خادم: نص القاعدة
-        log.warning("ai explain failed: %s", type(e).__name__)
-        _record(ctx, session, alert_id, details | {"result": "rule_text", "reason": "service_error",
+    except Exception as e:  # noqa: BLE001 — حد المزوّد، أو نموذج غير متاح، أو مهلة، أو خطأ مصادقة أو خادم: نص القاعدة
+        reason = ("provider_rate_limited" if isinstance(e, ProviderRateLimited)
+                  else "model_unavailable" if isinstance(e, ModelUnavailable) else "service_error")
+        log.warning("ai explain failed: %s (%s)", reason, type(e).__name__)
+        _record(ctx, session, alert_id, details | {"result": "rule_text", "reason": reason,
                                                    "error_type": type(e).__name__})
-        return Explanation(False, fallback_text, "rule_text", "service_error", model, payload=payload)
+        return Explanation(False, fallback_text, "rule_text", reason, model, payload=payload)
     with ctx.engine.connect() as conn:
         catalog = _catalog_names(conn)
     reason = validate(out, code=allowed["code"], allowed_names=allowed["names"], catalog=catalog)
@@ -355,3 +470,5 @@ def _fallback_text(fb: dict) -> str:
 def clear_cache() -> None:
     with _cache_lock:
         _cache.clear()
+    with _clients_lock:
+        _clients.clear()

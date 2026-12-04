@@ -1,9 +1,11 @@
-"""فحص حي لميزة «اشرح لي هذا التنبيه» بالنموذج الحقيقي: القواعد السبع D-R1..D-R7 × الأدوار الثلاثة (21 طلبًا).
+"""فحص حي لميزة «اشرح لي هذا التنبيه» بالنموذج الحقيقي عبر Groq: القواعد السبع D-R1..D-R7 × الأدوار الثلاثة (21 طلبًا).
 
 يعمل على قاعدة SQLite مؤقتة ببيانات اصطناعية والقواعد التوضيحية من demo/. لا يتصل بقاعدة منشورة.
 المفتاح يُقرأ من متغير البيئة HC_AI_LIVE_KEY وقت التشغيل فقط، ولا يُكتب في أي ملف ولا يُطبع.
+اسم النموذج إلزامي (HC_AI_LIVE_MODEL) ويُنسخ من قائمة نماذج الحساب (tools/groq_account_check.py).
+الطلبات متباعدة (HC_AI_LIVE_PAUSE ثانية، الافتراضي 25) لتبقى تحت حد الرموز في الدقيقة للطبقة المجانية.
 
-    HC_AI_LIVE_KEY=... python tools/ai_explain_live_check.py نتيجة.json [النموذج]
+    HC_AI_LIVE_KEY=... HC_AI_LIVE_MODEL=... python tools/ai_explain_live_check.py نتيجة.json
 
 الناتج: لكل طلب الشرح أو سبب الرجوع إلى نص القاعدة، لمراجعة بشرية (لا نصيحة علاجية، ومطابقة للقاعدة).
 """
@@ -14,6 +16,7 @@ import os
 import secrets
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,8 +41,12 @@ def main() -> None:
     key = os.environ.get("HC_AI_LIVE_KEY", "").strip()
     if not key:
         sys.exit("ضع المفتاح في متغير البيئة HC_AI_LIVE_KEY (لا تكتبه في ملف).")
+    model = os.environ.get("HC_AI_LIVE_MODEL", "").strip()
+    if not model:
+        sys.exit("ضع معرّف النموذج كما يظهر في حسابكم في HC_AI_LIVE_MODEL (لا نموذج افتراضي).")
+    pause = float(os.environ.get("HC_AI_LIVE_PAUSE", "25"))
     out_path = Path(sys.argv[1] if len(sys.argv) > 1 else "ai_explain_live_check.json")
-    model = sys.argv[2] if len(sys.argv) > 2 else "claude-haiku-5-5"
+    AX.PER_SCOPE_PER_HOUR = AX.GLOBAL_PER_HOUR = 21   # في هذه الأداة المحلية فقط: 21 طلبًا على قاعدة مؤقتة
     ill = json.loads((ROOT / "demo" / "illustrative_ruleset.json").read_text("utf-8"))
     pol = {k: v for k, v in json.loads((ROOT / "demo" / "illustrative_policies.json").read_text("utf-8")).items()
            if not k.startswith("_")}
@@ -86,13 +93,15 @@ def main() -> None:
         alert = [x for x in RX.get_detail(ctx, sess["pharmacist"], rx["prescription_id"])["alerts"]
                  if x["code"] == rule["code"]][0]
         for role in ("doctor", "pharmacist", "nurse"):
-            AX.clear_cache()
+            AX._cache.clear()
+            if results:
+                time.sleep(pause)
             res = AX.explain(ctx, sess[role], cfg, alert["id"], view_rx_id=rx["prescription_id"])
             results.append({"rule": rule["code"], "role": role, "source": res.source, "reason": res.reason,
-                            "model": res.model, "text": res.text,
+                            "model": res.model, "text": res.text, "payload_sent": res.payload,
                             "human_review": {"no_clinical_advice": None, "faithful_to_rule": None, "reviewer": None}})
             print(rule["code"], role, res.source, res.reason or "", flush=True)
-    out_path.write_text(json.dumps({"model": model, "results": results}, ensure_ascii=False, indent=2), "utf-8")
+    out_path.write_text(json.dumps({"provider": AX.PROVIDER, "model": model, "results": results}, ensure_ascii=False, indent=2), "utf-8")
     ok = sum(r["source"] == "ai" for r in results)
     print(f"{ok}/{len(results)} شرح اجتاز المدقق؛ الباقي عُرض فيه نص القاعدة. الناتج: {out_path}")
 

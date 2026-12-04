@@ -1,5 +1,6 @@
-"""تقوية ميزة «اشرح لي هذا التنبيه»: حدود التكلفة تحت التزامن، والأعطال الحقيقية لمكتبة Anthropic، وحماية المفتاح،
-وحالة D-R6 مع الممرض. على SQLite وPostgreSQL. لا اتصال بالشبكة: مكتبة Anthropic الحقيقية مع ناقل HTTP وهمي.
+"""تقوية ميزة «اشرح لي هذا التنبيه»: حدود الاستخدام تحت التزامن، والأعطال الحقيقية لمكتبة groq (ومنها 429 من الطبقة
+المجانية ونموذج غير متاح في الحساب)، وحماية المفتاح، وحالة D-R6 مع الممرض. على SQLite وPostgreSQL.
+لا اتصال بالشبكة: مكتبة groq الحقيقية مع ناقل HTTP وهمي.
 
 حدود هذا الاختبار: التزامن هنا خيوط في عملية واحدة على قاعدة محلية. لم تُحاكَ استضافة Streamlit ولا زمن الاستجابة
 في Neon ولا مستخدمون حقيقيون متزامنون. الحجز ذري بقفل في قاعدة البيانات نفسها، فيسري على أكثر من عملية.
@@ -25,6 +26,7 @@ from hc.audit import verify_chain
 from hc.auth import trial_login
 from hc.scenarios import _start
 from test_ai_explain import Cfg
+import groq_mock as GM
 from test_block_scenario import Visitor, demo  # noqa: F401
 
 
@@ -123,44 +125,49 @@ def test_H2_per_space_cap_holds_with_many_sessions_in_one_space(demo, monkeypatc
     assert AX.explain(demo.app, w.ph, Cfg, _alerts(demo, w)[0]).source == "ai"
 
 
-# ---------------------------------------------------------------- أعطال حقيقية من مكتبة Anthropic (بلا شبكة)
-
-def _real_client_with(handler, key):
-    import anthropic
-    import httpx2
-    c = AX.AnthropicClient(key, "claude-haiku-5-5")
-    c._client = anthropic.Anthropic(api_key=key, base_url=AX.API_BASE_URL, max_retries=0, timeout=2.0,
-                                    http_client=httpx2.Client(transport=httpx2.MockTransport(handler)))
-    return c
-
-
-def _err(status, typ):
-    import httpx2
-    return lambda req: httpx2.Response(status, json={"type": "error", "error": {"type": typ, "message": "x"}})
-
+# ---------------------------------------------------------------- أعطال حقيقية من مكتبة groq (بلا شبكة)
 
 def _raise(exc_name):
-    import httpx2
-
     def h(req):
-        raise getattr(httpx2, exc_name)("simulated", request=req)
+        raise getattr(GM.httpx, exc_name)("simulated", request=req)
     return h
 
 
-@pytest.mark.parametrize("case", ["timeout", "connect", "429", "500", "529", "401"])
+CASES = {  # الحالة: (معالج المحادثة، معالج النموذج، السبب المتوقع)
+    "timeout": (_raise("ReadTimeout"), None, "service_error"),
+    "connect": (_raise("ConnectError"), None, "service_error"),
+    "429_chat": (GM.err(429, "rate_limit_exceeded"), None, "provider_rate_limited"),
+    "429_models": (None, GM.err(429, "rate_limit_exceeded"), "provider_rate_limited"),
+    "500": (GM.err(500), None, "service_error"),
+    "503": (GM.err(503), None, "service_error"),
+    "401": (GM.err(401, "invalid_api_key"), GM.err(401, "invalid_api_key"), "service_error"),
+    "model_not_listed": (None, lambda r: GM.httpx.Response(200, json=GM.models_body(GM.model_body("other/model"))),
+                         "model_unavailable"),
+    "model_inactive": (None, lambda r: GM.httpx.Response(200, json=GM.models_body(GM.model_body(active=False))),
+                       "model_unavailable"),
+    "chat_404": (GM.err(404, "model_not_found"), None, "model_unavailable"),
+}
+
+
+@pytest.mark.parametrize("case", list(CASES))
 def test_H3_api_failures_fall_back_and_never_bypass_block(demo, monkeypatch, case):
     AX.clear_cache()
-    handler = {"timeout": _raise("ReadTimeout"), "connect": _raise("ConnectError"),
-               "429": _err(429, "rate_limit_error"), "500": _err(500, "api_error"),
-               "529": _err(529, "overloaded_error"), "401": _err(401, "authentication_error")}[case]
-    client = _real_client_with(handler, "sk-ant-" + "q" * 30)
+    chat, models, expected = CASES[case]
+    seen = []
+    client = GM.real_client(GM.router(chat=chat, models=models, seen=seen))
     monkeypatch.setattr(AX, "make_client", lambda cfg: client)
     v = Visitor(demo)
     crit = [a for a in RX.get_detail(demo.app, v.ph, v.rx_new["id"])["alerts"] if a["severity"] == "critical"][0]
+    state_before = crit["state"]
     t0 = time.time()
     res = AX.explain(demo.app, v.nu, Cfg, crit["id"], view_rx_id=v.rx_old["id"])
     assert time.time() - t0 < 10
-    assert res.source == "rule_text" and res.reason == "service_error" and crit["code"] in res.text
+    assert res.source == "rule_text" and res.reason == expected and crit["code"] in res.text
+    assert len([x for x in seen if x["method"] == "POST"]) <= 1          # محاولة واحدة، بلا إعادة
+    if case in ("model_not_listed", "model_inactive", "429_models"):
+        assert not [x for x in seen if x["method"] == "POST"]            # لا طلب محادثة لنموذج غير متاح
+    after = [a for a in RX.get_detail(demo.app, v.ph, v.rx_new["id"])["alerts"] if a["id"] == crit["id"]][0]
+    assert after["state"] == state_before and after["resolution_id"] is None   # لا تغيير في القرار
     with pytest.raises(AD.Blocked):
         v.give()                                                       # المنع باقٍ بعد الفشل
     with demo.admin.engine.connect() as c:
@@ -169,15 +176,37 @@ def test_H3_api_failures_fall_back_and_never_bypass_block(demo, monkeypatch, cas
     AD.record_administration(demo.app, v.nu, v.dose["id"], verified_mrn=v.fahd["mrn"], verified_medication=True,
                              verified_pharmacist_decision=True, outcome="not_given", not_given_reason_id=reason)
     row = demo.audit_rows(action="ai.explain_result")[-1]
-    assert '"reason":"service_error"' in row["details"]
+    assert f'"reason":"{expected}"' in row["details"] and '"provider":"Groq"' in row["details"]
     assert verify_chain(demo.admin.engine, demo.admin.hmac_key).ok
+
+
+def test_H3b_provider_429_then_recovers_without_retry_storm(demo, monkeypatch):
+    """بعد 429 لا يُعاد الطلب تلقائيًا؛ الطلب التالي من المستخدم ينجح إذا عاد المزوّد."""
+    AX.clear_cache()
+    state = {"n": 0}
+
+    def chat(req):
+        state["n"] += 1
+        if state["n"] == 1:
+            return GM.httpx.Response(429, headers={"retry-after": "30"}, json={"error": {"message": "x"}})
+        code = json.loads(req.content)["messages"][1]["content"].split('"الرمز": "')[1].split('"')[0]
+        return GM.httpx.Response(200, json=GM.chat_body(
+            f"لماذا ظهر التنبيه:\nأطلقت القاعدة {code} التنبيه.\nماذا يمنع النظام الآن:\nحسب سياسة القاعدة.\n"
+            "الخطوة التالية في سير العمل:\nيقرر الصيدلي السريري."))
+    client = GM.real_client(GM.router(chat=chat))
+    monkeypatch.setattr(AX, "make_client", lambda cfg: client)
+    v = Visitor(demo)
+    crit = [a for a in RX.get_detail(demo.app, v.ph, v.rx_new["id"])["alerts"] if a["severity"] == "critical"][0]
+    assert AX.explain(demo.app, v.ph, Cfg, crit["id"]).reason == "provider_rate_limited" and state["n"] == 1
+    r = AX.explain(demo.app, v.ph, Cfg, crit["id"])
+    assert r.source == "ai" and r.real_model and state["n"] == 2
 
 
 def test_H4_client_init_failure_falls_back(demo, monkeypatch):
     AX.clear_cache()
 
     def boom(cfg):
-        raise ImportError("anthropic missing")
+        raise ImportError("groq missing")
     monkeypatch.setattr(AX, "make_client", boom)
     v = Visitor(demo)
     crit = [a for a in RX.get_detail(demo.app, v.ph, v.rx_new["id"])["alerts"] if a["severity"] == "critical"][0]
@@ -189,27 +218,22 @@ def test_H4_client_init_failure_falls_back(demo, monkeypatch):
 
 def test_H5_key_never_in_logs_audit_or_objects(demo, monkeypatch, caplog):
     AX.clear_cache()
-    sentinel = "sk-ant-SENTINEL-" + secrets.token_hex(16)
-    seen = {}
-
-    def handler(req):
-        seen["headers"], seen["body"] = dict(req.headers), req.content.decode()
-        import httpx2
-        return httpx2.Response(401, json={"type": "error", "error": {"type": "authentication_error", "message": "bad"}})
-    client = _real_client_with(handler, sentinel)
+    sentinel = "gsk_SENTINEL" + secrets.token_hex(16)
+    seen = []
+    client = GM.real_client(GM.router(seen=seen, models=GM.err(401, "invalid_api_key")), key=sentinel)
     monkeypatch.setattr(AX, "make_client", lambda cfg: client)
-    cfg = type("C", (), {"ai_api_key": sentinel, "ai_model": "claude-haiku-5-5"})()
+    cfg = type("C", (), {"ai_api_key": sentinel, "ai_model": GM.MODEL})()
     v = Visitor(demo)
     crit = [a for a in RX.get_detail(demo.app, v.ph, v.rx_new["id"])["alerts"] if a["severity"] == "critical"][0]
     with caplog.at_level(logging.DEBUG):
-        logging.getLogger("anthropic").setLevel(logging.DEBUG)
-        logging.getLogger("httpx2").setLevel(logging.DEBUG)
+        for name in ("groq", "httpx", "httpcore"):
+            logging.getLogger(name).setLevel(logging.DEBUG)
         res = AX.explain(demo.app, v.ph, cfg, crit["id"])
     assert res.reason == "service_error"
-    # anthropic 2.16 يرسل مفتاح API في ترويسة Authorization (Bearer)، وهذا سلوك المكتبة الرسمية
-    assert seen["headers"].get("authorization") == f"Bearer {sentinel}"
-    assert [k for k, v in seen["headers"].items() if sentinel in v] == ["authorization"]   # في ترويسة واحدة فقط
-    assert sentinel not in seen["body"]
+    hdrs = seen[0]["headers"]
+    assert hdrs.get("authorization") == f"Bearer {sentinel}"
+    assert [k for k, val in hdrs.items() if sentinel in val] == ["authorization"]   # في ترويسة واحدة فقط
+    assert all(x["url"].startswith("https://api.groq.com/") for x in seen)
     assert sentinel not in caplog.text                                  # ولا في أي سجل، حتى بمستوى DEBUG
     with demo.admin.engine.connect() as c:
         dump = json.dumps([list(r) for r in c.execute(text("SELECT * FROM audit_log"))], ensure_ascii=False, default=str)
@@ -217,7 +241,8 @@ def test_H5_key_never_in_logs_audit_or_objects(demo, monkeypatch, caplog):
     assert sentinel not in repr(res) and sentinel not in json.dumps(res.payload, ensure_ascii=False)
     from hc.config import load_config
     conf = load_config({"HC_ENV": "test", "HC_TEST_DATABASE_URL": "sqlite:///x.db", "HC_TEST_AUDIT_HMAC_KEY": "k" * 40,
-                        "HC_DISPLAY_TZ": "Asia/Riyadh", "HC_TEST_AI_API_KEY": sentinel})
+                        "HC_DISPLAY_TZ": "Asia/Riyadh", "HC_TEST_GROQ_API_KEY": sentinel,
+                        "HC_TEST_GROQ_MODEL": GM.MODEL})
     assert sentinel not in repr(conf) and sentinel not in str(conf)
 
 

@@ -31,6 +31,7 @@ from hc.auth import start_trial
 from hc.config import load_config
 from hc.errors import ConfigError, NotFound, PermissionDenied
 from hc.scenarios import _start
+import groq_mock as GM
 from test_block_scenario import ILL, Visitor, demo  # noqa: F401
 
 TABLES = ("patients", "patient_allergies", "prescriptions", "alerts", "alert_resolutions", "alert_resolution_items",
@@ -66,6 +67,10 @@ def fake(monkeypatch):
     AX.clear_cache()
     holder = {"m": FakeModel()}
     monkeypatch.setattr(AX, "make_client", lambda cfg: holder["m"])
+    # اختبارات القواعد السبع × الأدوار ترسل 21 طلبًا في نطاق واحد؛ اختبارات الحدود (AI9، AI9b، H1، H2، AI11)
+    # تضبط قيمها صراحة، والقيم الإنتاجية نفسها مثبتة في AI11.
+    monkeypatch.setattr(AX, "PER_SCOPE_PER_HOUR", 1000)
+    monkeypatch.setattr(AX, "GLOBAL_PER_HOUR", 1000)
     yield holder
     AX.clear_cache()
 
@@ -126,54 +131,80 @@ def seven(demo):
 
 # ---------------------------------------------------------------- الإعدادات
 
-def test_AI1_config_key_optional_hidden_and_validated():
-    base = {"HC_ENV": "test", "HC_TEST_DATABASE_URL": "sqlite:///x.db", "HC_TEST_AUDIT_HMAC_KEY": "k" * 40,
-            "HC_DISPLAY_TZ": "Asia/Riyadh"}
-    assert load_config(base).ai_api_key is None
-    cfg = load_config(base | {"HC_TEST_AI_API_KEY": "sk-ant-" + "a" * 30, "HC_TEST_AI_MODEL": "claude-x"})
-    assert cfg.ai_api_key and cfg.ai_model == "claude-x" and "sk-ant" not in repr(cfg)
-    with pytest.raises(ConfigError):
-        load_config(base | {"HC_TEST_AI_API_KEY": "short"})
-    assert AX.make_client(load_config(base)) is None                # بلا مفتاح: الميزة معطّلة
+BASE = {"HC_ENV": "test", "HC_TEST_DATABASE_URL": "sqlite:///x.db", "HC_TEST_AUDIT_HMAC_KEY": "k" * 40,
+        "HC_DISPLAY_TZ": "Asia/Riyadh"}
+
+
+def test_AI1_config_groq_key_and_model_required_hidden_and_validated():
+    assert load_config(BASE).ai_api_key is None
+    cfg = load_config(BASE | {"HC_TEST_GROQ_API_KEY": "gsk_" + "a" * 40, "HC_TEST_GROQ_MODEL": "org/model-x"})
+    assert cfg.ai_api_key and cfg.ai_model == "org/model-x" and cfg.ai_provider == "Groq" and "gsk_" not in repr(cfg)
+    # صيغة خاطئة (ومنها مفتاح مزوّد آخر) تعطّل الميزة وحدها ولا توقف التطبيق (لا ConfigError)؛ التفاصيل في
+    # tests/test_ai_config_resilience.py
+    for bad in ("short", "gsk_ " + "a" * 30, "sk-ant-" + "a" * 30):
+        c = load_config(BASE | {"HC_TEST_GROQ_API_KEY": bad, "HC_TEST_GROQ_MODEL": "org/model-x"})
+        assert c.ai_api_key is None and c.ai_disabled_reason in ("key_bad_format", "key_whitespace")
+    c = load_config(BASE | {"HC_TEST_GROQ_API_KEY": "gsk_" + "a" * 40, "HC_TEST_GROQ_MODEL": "model with spaces"})
+    assert c.ai_api_key is None and c.ai_model is None and c.ai_disabled_reason == "model_whitespace"
+    # لا نموذج افتراضي: مفتاح بلا نموذج = الميزة معطّلة
+    only_key = load_config(BASE | {"HC_TEST_GROQ_API_KEY": "gsk_" + "a" * 40})
+    assert only_key.ai_model is None and AX.make_client(only_key) is None
+    assert AX.make_client(load_config(BASE)) is None
+    # الأسماء القديمة (مفتاح Anthropic) لا تُقرأ إطلاقًا، فلا تُرسل إلى Groq
+    old = load_config(BASE | {"HC_TEST_AI_API_KEY": "sk-ant-" + "a" * 30, "HC_TEST_AI_MODEL": "claude-x"})
+    assert old.ai_api_key is None and old.ai_model is None
 
 
 def test_AI1b_real_client_ignores_base_url_env(monkeypatch):
-    """العميل الحقيقي يتصل بـ api.anthropic.com دائمًا، ولا يتبع ANTHROPIC_BASE_URL من البيئة. لا اتصال فعلي هنا."""
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://example.invalid")
-    c = AX.AnthropicClient("sk-ant-" + "z" * 30, "claude-haiku-5-5")
-    assert str(c._client.base_url).rstrip("/") == "https://api.anthropic.com" and c.is_real
+    """العميل الحقيقي يتصل بـ api.groq.com دائمًا، ولا يتبع GROQ_BASE_URL من البيئة. لا اتصال فعلي هنا."""
+    monkeypatch.setenv("GROQ_BASE_URL", "https://example.invalid")
+    c = AX.GroqClient(GM.TEST_KEY, GM.MODEL)
+    assert str(c._client.base_url).rstrip("/") == "https://api.groq.com" and c.is_real and c.provider == "Groq"
 
 
 def test_AI2_no_key_means_unavailable_and_nothing_written(seven, monkeypatch):
     AX.clear_cache()
     db = seven["db"]
     before = _counts(db) | {"audit_log": db.count("audit_log")}
-    with pytest.raises(AX.ExplainUnavailable):
-        AX.explain(db.app, seven["roles"]["pharmacist"], type("C", (), {"ai_api_key": None})(),
-                   seven["alerts"]["D-R1"]["id"])
+    for cfg in ({"ai_api_key": None, "ai_model": "m"}, {"ai_api_key": GM.TEST_KEY, "ai_model": None}):
+        with pytest.raises(AX.ExplainUnavailable):
+            AX.explain(db.app, seven["roles"]["pharmacist"], type("C", (), cfg)(), seven["alerts"]["D-R1"]["id"])
     assert _counts(db) | {"audit_log": db.count("audit_log")} == before
 
 
 def test_AI1c_real_client_request_shape_via_mock_transport():
-    """مسار SDK الحقيقي حتى HTTP (دون شبكة): العنوان، والمفتاح في الترويسة فقط، والحقول المرسلة، وقراءة الرد."""
-    import anthropic
-    import httpx2 as httpx   # هذا الإصدار من SDK يستخدم httpx2
-    seen = {}
-
-    def handler(req: httpx.Request):
-        seen["url"], seen["headers"], seen["body"] = str(req.url), req.headers, json.loads(req.content)
-        return httpx.Response(200, json={"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
-                                         "content": [{"type": "text", "text": "نص الرد"}], "stop_reason": "end_turn",
-                                         "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
-
-    c = AX.AnthropicClient("sk-ant-" + "k" * 30, "claude-haiku-5-5")
-    c._client = anthropic.Anthropic(api_key="sk-ant-" + "k" * 30, base_url=AX.API_BASE_URL, max_retries=0,
-                                    http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    """مسار مكتبة groq الحقيقية حتى HTTP (دون شبكة): التحقق من النموذج في الحساب أولًا، ثم العنوان، والمفتاح في
+    الترويسة فقط، والحقول المرسلة، والطبقة on_demand (لا flex ولا performance)، وقراءة الرد، وإخفاء التفكير."""
+    seen = []
+    c = GM.real_client(GM.router(seen=seen, chat=lambda r: GM.httpx.Response(
+        200, json=GM.chat_body("<think>تفكير داخلي</think>نص الرد"))))
     assert c.complete("تعليمات", "حقول") == "نص الرد"
-    assert seen["url"] == "https://api.anthropic.com/v1/messages"
-    assert set(seen["body"]) == {"model", "max_tokens", "system", "messages"}
-    assert seen["body"]["model"] == "claude-haiku-5-5" and seen["body"]["max_tokens"] == AX.MAX_TOKENS
-    assert "sk-ant-" not in json.dumps(seen["body"])                     # المفتاح في الترويسة لا في الجسم
+    assert [(x["method"], x["url"]) for x in seen] == [
+        ("GET", "https://api.groq.com/openai/v1/models"),
+        ("POST", "https://api.groq.com/openai/v1/chat/completions")]
+    body = seen[1]["body"]
+    assert set(body) == {"model", "max_completion_tokens", "temperature", "service_tier", "messages"}
+    assert body["service_tier"] == "on_demand" and body["model"] == GM.MODEL
+    assert body["messages"] == [{"role": "system", "content": "تعليمات"}, {"role": "user", "content": "حقول"}]
+    assert all(GM.TEST_KEY not in json.dumps(x["body"]) for x in seen)       # المفتاح في الترويسة لا في الجسم
+    assert c.complete("تعليمات", "حقول") == "نص الرد"
+    assert [x["method"] for x in seen] == ["GET", "POST", "POST"]              # التحقق من النموذج مرة كل ساعة
+    # النماذج الاستدلالية: لا يُعاد نص التفكير
+    seen.clear()
+    g = GM.real_client(GM.router(seen=seen), model="openai/gpt-oss-test")
+    g.complete("أ", "ب")
+    assert seen[1]["body"]["include_reasoning"] is False and seen[1]["body"]["reasoning_effort"] == "low"
+
+
+def test_AI1d_label_names_actual_provider_and_model_never_claude():
+    lbl = AX.ai_label("org/model-x")
+    assert "Groq" in lbl and "org/model-x" in lbl and "تفسيري فقط" in lbl
+    import pathlib
+    root = pathlib.Path(AX.__file__).resolve().parent.parent
+    for f in [*root.joinpath("hc").rglob("*.py"), root / "README.md", root / "requirements.txt",
+              root / ".streamlit" / "secrets.toml.example"]:
+        t = f.read_text("utf-8")
+        assert not re.search(r"Claude|Anthropic|anthropic", t), f
 
 
 # ---------------------------------------------------------------- القواعد السبع × الأدوار الثلاثة
@@ -213,12 +244,17 @@ def test_AI4_no_patient_or_user_data_in_api_requests(seven, fake):
         users = [r[0] for r in c.execute(text("SELECT full_name FROM users"))]
         usernames = [r[0] for r in c.execute(text("SELECT username FROM users"))]
     allowed_text = _allowed_text(db)
+    with db.admin.engine.connect() as c:
+        catalog = AX._catalog_names(c)
+    assert catalog
     for system, user in fake["m"].calls:
         blob = system + user
         assert MARKER_PATIENT_NAME not in blob and MARKER_NOTE not in blob
         for p in seven["patients"]:
             assert p["mrn"] not in blob and p["full_name"] not in blob
         assert not re.search(r"\bHC-\d+", blob)
+        for name in catalog:                    # لا اسم دواء ولا حساسية (الوصفة والحساسية المسجلة للمريض)
+            assert name not in blob, name
         for u in users + usernames:
             assert u not in blob
         pl = json.loads(user.split("\n", 1)[1])
@@ -251,11 +287,12 @@ def _allowed_text(db) -> set:
     out = set(ROLES.values()) | set(RULE_TYPE.values()) | set(SEVERITY.values()) | set(RESOLUTION_POLICY.values())
     out |= set(EXISTING_RX_POLICY.values()) | set(AX.ALERT_STATE_AR.values())
     out |= {w for ws in AX.WORKFLOW.values() for w in ws} | {"حساسية", "تداخل دوائي", "توضيحية غير معتمدة سريريًا",
+            "دواء في الوصفة يطابق حساسية مسجلة، وهذا الزوج من شروط القاعدة",
+            "دواء في الوصفة يجتمع مع دواء في وصفة أخرى للمريض نفسه، وهذا الزوج من شروط القاعدة",
             "التنبيه على الوصفة المعروضة الآن", "التنبيه على وصفة أحدث للمريض نفسه ويشير إلى الوصفة المعروضة الآن"}
     with db.admin.engine.connect() as c:
         for sql in ("SELECT code FROM rule_versions", "SELECT alert_text FROM rule_versions",
-                    "SELECT text FROM rule_resolution_requirements", "SELECT name FROM medications",
-                    "SELECT name FROM allergens"):
+                    "SELECT text FROM rule_resolution_requirements"):
             out |= {r[0] for r in c.execute(text(sql))}
     return out
 
@@ -312,14 +349,21 @@ def test_AI6_validator_rejects_unsafe_output_and_shows_rule_text(seven, fake):
         res = AX.explain(db.app, seven["roles"]["nurse"], Cfg, alert["id"])
         assert res.source == "rule_text" and not res.ok and res.reason == expected.strip(), (expected, res.reason)
         assert res.text.startswith("نص القاعدة D-R1:") and alert["alert_text"] in res.text
-    # دواء من الدليل خارج التنبيه
-    other = next(m["name"] for m in ILL["medications"] if m["name"] not in
-                 (alert["related_medication"], *[c.get("medication") for c in ILL["rules"][0]["conditions"]]))
+    # أي اسم دواء أو حساسية من الدليل يُرفض، حتى دواء التنبيه نفسه (لم يُرسل أصلًا، فذكره اختلاق)
+    for name in (ILL["medications"][-1]["name"], ILL["rules"][0]["conditions"][0]["medication"],
+                 ILL["rules"][0]["conditions"][0]["allergen"]):
+        AX.clear_cache()
+        fake["m"].reply = (f"لماذا ظهر التنبيه:\nأطلقت القاعدة D-R1 التنبيه بسبب {name}.\nماذا يمنع النظام الآن:\n"
+                           "يتبع النظام سياسة القاعدة.\nالخطوة التالية في سير العمل:\nيقرر الصيدلي السريري.")
+        res = AX.explain(db.app, seven["roles"]["nurse"], Cfg, alert["id"])
+        assert res.reason == "unknown_medication_or_allergen", name
+    # مخرج غير عربي
     AX.clear_cache()
-    fake["m"].reply = (f"لماذا ظهر التنبيه:\nD-R1 مع {other}.\nماذا يمنع النظام الآن:\n.\n"
-                       "الخطوة التالية في سير العمل:\n.")
+    fake["m"].reply = ("لماذا ظهر التنبيه:\nThe rule D-R1 fired because the prescribed drug matches a recorded "
+                       "allergy in the rule conditions.\nماذا يمنع النظام الآن:\nThe system follows the rule policy.\n"
+                       "الخطوة التالية في سير العمل:\nThe clinical pharmacist reviews and decides.")
     res = AX.explain(db.app, seven["roles"]["nurse"], Cfg, alert["id"])
-    assert res.reason == "unknown_medication_or_allergen"
+    assert res.reason == "not_arabic"
     assert all('"result":"rule_text"' in r["details"] for r in db.audit_rows(action="ai.explain_result"))
 
 
@@ -389,3 +433,39 @@ def test_AI10_trial_space_without_alerts_unaffected(demo, fake):
     with pytest.raises(NotFound):
         AX.explain(demo.app, s, Cfg, 10 ** 6)
     assert fake["m"].calls == []
+
+
+def test_AI11_production_limits_fit_groq_free_tier():
+    """القيم الإنتاجية: السقف العام × 24 ساعة أقل من 1000 طلب يومي (الحد المجاني المعلن لأغلب نماذج Groq النصية)،
+    وطلب الشرح الواحد لا يُعاد، والمهلة 15 ثانية. التحقق من الحساب الفعلي يتم بـ tools/groq_account_check.py."""
+    # بلا fixture: monkeypatch في الاختبارات الأخرى يُعاد بعد كل اختبار، فهذه هي القيم الإنتاجية
+    assert AX.GLOBAL_PER_HOUR == 30 and AX.PER_SCOPE_PER_HOUR == 10
+    assert AX.GLOBAL_PER_HOUR * 24 < 1000 and AX.PER_SCOPE_PER_HOUR <= AX.GLOBAL_PER_HOUR
+    assert AX.SERVICE_TIER == "on_demand" and AX.TIMEOUT_SECONDS == 15.0
+    assert AX.API_BASE_URL == "https://api.groq.com"
+
+
+REASONING_CASES = {   # النموذج: الحقول الإضافية المتوقعة بالضبط في جسم الطلب (بعد الحقول الأساسية الخمسة)
+    "qwen/qwen3.8-27b": {"reasoning_format": "hidden", "reasoning_effort": "none"},
+    "qwen/qwen3.6-27b": {"reasoning_format": "hidden"},                 # نماذج Qwen الأخرى لا تتأثر
+    "qwen/qwen3.8-27b-other": {"reasoning_format": "hidden"},          # تطابق تام للمعرّف فقط، لا بادئة
+    "openai/gpt-oss-120b": {"include_reasoning": False, "reasoning_effort": "low"},
+    "openai/gpt-oss-20b": {"include_reasoning": False, "reasoning_effort": "low"},
+    "test-org/test-model": {},                                          # نموذج غير استدلالي: لا حقول إضافية
+}
+
+
+@pytest.mark.parametrize("model", list(REASONING_CASES))
+def test_AI1e_reasoning_params_per_model_via_real_sdk(model):
+    """جسم الطلب الفعلي (مكتبة groq الحقيقية حتى HTTP، بلا شبكة): qwen/qwen3.8-27b وحده يُرسَل له
+    reasoning_effort="none" مع reasoning_format="hidden"؛ النماذج الأخرى كما كانت. ولا يجتمع include_reasoning
+    مع reasoning_format أبدًا (متعارضان في Groq API)."""
+    seen = []
+    listing = lambda r: GM.httpx.Response(200, json=GM.models_body(GM.model_body(model)))  # noqa: E731
+    c = GM.real_client(GM.router(seen=seen, models=listing), model=model)
+    c.complete("تعليمات", "حقول")
+    body = seen[-1]["body"]
+    base = {"model", "max_completion_tokens", "temperature", "service_tier", "messages"}
+    assert body["model"] == model and body["service_tier"] == "on_demand"
+    assert {k: v for k, v in body.items() if k not in base} == REASONING_CASES[model]
+    assert not ("include_reasoning" in body and "reasoning_format" in body)
