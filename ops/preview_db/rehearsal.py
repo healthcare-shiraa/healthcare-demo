@@ -81,7 +81,8 @@ def run(script: list[str], env: dict, expect_ok: bool, label: str, must_contain:
             "EXPECTED_PATIENTS": str(N_PATIENTS), **env}
     full.pop("GITHUB_STEP_SUMMARY", None)
     p = subprocess.run([sys.executable, *script], cwd=ROOT, env=full, capture_output=True, text=True)
-    out = p.stdout + p.stderr
+    # أسطر ::add-mask:: أوامر لـ GitHub تخفي القيم ولا تُعرض في السجل؛ تُستبعد من فحص التسرب ومن إعادة الطباعة
+    out = "\n".join(l for l in (p.stdout + p.stderr).splitlines() if not l.startswith("::add-mask::"))
     ok = (p.returncode == 0) == expect_ok and (must_contain is None or must_contain in out)
     print(f"{'PASS' if ok else 'FAIL'}  {label}  (exit={p.returncode}, المتوقع {'نجاح' if expect_ok else 'توقف'})")
     for secret in (OWNER_PW, APP_PW, env.get("PREVIEW_AUDIT_HMAC_KEY", "@@none@@")):
