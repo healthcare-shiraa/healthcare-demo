@@ -90,6 +90,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python ops/preview_db/gh_env.py
+      # تشخيص فقط (قراءة): نسب فرع المعاينة في Neon (GET فقط) وخط زمني لسجل التدقيق (معاملة READ ONLY).
+      - name: مصدر بيانات المعاينة (قراءة فقط)
+        continue-on-error: true
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/neon_lineage.py
       # تشخيص فقط (قراءة): شكل مفتاح HMAC وصيغ قراءته وعدد/نطاق السجلات المطابقة لكل صيغة.
       # لا يطبع أي قيمة، ولا يؤثر في النتيجة: الشرط الإلزامي هو الخطوة التالية ولم يتغير.
       - name: تشخيص مفتاح سجل التدقيق (قراءة فقط)
