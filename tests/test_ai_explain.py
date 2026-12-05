@@ -196,15 +196,13 @@ def test_AI1c_real_client_request_shape_via_mock_transport():
     assert seen[1]["body"]["include_reasoning"] is False and seen[1]["body"]["reasoning_effort"] == "low"
 
 
-def test_AI1d_label_names_actual_provider_and_model_never_claude():
-    lbl = AX.ai_label("org/model-x")
-    assert "Groq" in lbl and "org/model-x" in lbl and "تفسيري فقط" in lbl
-    import pathlib
-    root = pathlib.Path(AX.__file__).resolve().parent.parent
-    for f in [*root.joinpath("hc").rglob("*.py"), root / "README.md", root / "requirements.txt",
-              root / ".streamlit" / "secrets.toml.example"]:
-        t = f.read_text("utf-8")
-        assert not re.search(r"Claude|Anthropic|anthropic", t), f
+def test_AI1d_label_names_actual_provider_and_model():
+    """الوسم يذكر المزوّد والنموذج الفعليين دائمًا: لا يُنسب شرح Groq إلى Claude ولا العكس."""
+    g = AX.ai_label("org/model-x", "Groq")
+    assert "Groq" in g and "org/model-x" in g and "تفسيري فقط" in g and "Claude" not in g and "Anthropic" not in g
+    a = AX.ai_label("claude-haiku-5-5", "Anthropic")
+    assert "Anthropic" in a and "claude-haiku-5-5" in a and "Groq" not in a
+    assert "Groq" in AX.ai_label("m")                      # الافتراضي هو مزوّد الإعداد الافتراضي
 
 
 # ---------------------------------------------------------------- القواعد السبع × الأدوار الثلاثة

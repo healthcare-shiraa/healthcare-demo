@@ -22,7 +22,8 @@ def test_UI4_allergy_removal_shows_in_history(tmp_path):
     at.run()
     at.text_input[0].input("reg1")
     at.text_input[1].input(PASSWORD)
-    at.button[0].click().run()
+    # عُدّل مع فرع feature/i18n-ai-providers: أول زر صار زر اللغة «English»، فيُضغط زر الدخول باسمه
+    [b for b in at.button if b.label == "دخول"][0].click().run()
     # عُدّل: صفحة الملف لم تعد تفتح أول مريض تلقائيًا؛ يُفتح الملف من السجل بزر «فتح الملف»
     [b for b in at.button if b.key == f"open_{p['id']}"][0].click().run()
     assert [r for r in at.radio if r.label == "القسم"][0].value == "ملف المريض"

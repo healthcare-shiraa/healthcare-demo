@@ -21,6 +21,8 @@
 | `HC_DEMO_PW_REGISTRATION` / `_DOCTOR` / `_PHARMACIST` / `_NURSE` | ✅ | ❌ |
 | `HC_DEMO_TRIAL_PW_REGISTRATION` / `_DOCTOR` / `_PHARMACIST` / `_NURSE` (الحسابات التجريبية العامة) | ✅ | ✅ (القيم نفسها) |
 | `HC_ANCHOR_KEY` (البصمة المرجعية) | ❌ | ❌ — مع المنفّذ فقط |
+| `HC_DEMO_GROQ_API_KEY` (اختياري، للشرح عبر Groq) | ❌ | ✅ |
+| `HC_DEMO_ANTHROPIC_API_KEY` (اختياري، للشرح عبر Claude) | ❌ | ✅ |
 
 **مكان أسرار GitHub:** الـ Workflow يعمل في بيئة `demo`، فيقرأ أسرار المستودع
 (Settings > Secrets and variables > Actions) وأسرار البيئة (Settings > Environments > demo) معًا.
@@ -28,6 +30,16 @@
 ولا يُكرَّر الاسم نفسه في المكانين (عند التكرار تُقدَّم قيمة البيئة على قيمة المستودع).
 
 قيم Streamlit غير السرية: `HC_ENV = "demo"`, `HC_DISPLAY_TZ = "Asia/Aden"`, `HC_DEMO_ALLOW_ILLUSTRATIVE_RULES = "true"`.
+
+### الذكاء الاصطناعي («اشرح لي هذا التنبيه») — اختياري
+في Streamlit Secrets فقط (لا GitHub ولا المستودع):
+- `HC_DEMO_AI_PROVIDER` = `groq` (الافتراضي إن لم يُضف) أو `anthropic` أو `off`.
+- Groq: `HC_DEMO_GROQ_API_KEY` و`HC_DEMO_GROQ_MODEL`. Claude: `HC_DEMO_ANTHROPIC_API_KEY` و`HC_DEMO_ANTHROPIC_MODEL`.
+- اسم النموذج إلزامي ويُنسخ من حساب المزوّد نفسه. بلا مفتاح أو نموذج، أو مع `off`، تبقى الميزة معطّلة ويعمل كل شيء آخر.
+- بعد الإضافة: يُختبر طلب حقيقي واحد على الموقع المنشور بمفتاح صالح قبل اعتبار الميزة تعمل، وتُراجع الشروح من مختص سريري. الاختبارات الآلية كلها بنواقل وهمية ولا تثبت اتصالًا حقيقيًا.
+
+### اللغة
+لا تحتاج إعدادًا. العربية افتراضيًا، وزر «English» يبدّل الواجهة، والاختيار يُحفظ في الرابط (`?lang=en`).
 
 ## خطوات النشر الأولى
 1. **Neon:** أنشئ مشروعًا `healthcare-demo`. انسخ عنوان الاتصال لحساب المالك ← سر GitHub `HC_DEMO_ADMIN_DATABASE_URL`.

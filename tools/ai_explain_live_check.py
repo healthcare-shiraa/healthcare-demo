@@ -1,8 +1,8 @@
 """فحص حي لميزة «اشرح لي هذا التنبيه» بالنموذج الحقيقي عبر Groq: القواعد السبع D-R1..D-R7 × الأدوار الثلاثة (21 طلبًا).
 
 يعمل على قاعدة SQLite مؤقتة ببيانات اصطناعية والقواعد التوضيحية من demo/. لا يتصل بقاعدة منشورة.
-المفتاح يُقرأ من متغير البيئة HC_AI_LIVE_KEY وقت التشغيل فقط، ولا يُكتب في أي ملف ولا يُطبع.
-اسم النموذج إلزامي (HC_AI_LIVE_MODEL) ويُنسخ من قائمة نماذج الحساب (tools/groq_account_check.py).
+المفتاح يُقرأ من متغير البيئة HC_DEMO_GROQ_API_KEY (أو HC_AI_LIVE_KEY) وقت التشغيل فقط، ولا يُكتب في أي ملف ولا يُطبع.
+اسم النموذج إلزامي (HC_DEMO_GROQ_MODEL أو HC_AI_LIVE_MODEL) ويُنسخ من قائمة نماذج الحساب (tools/groq_account_check.py).
 الطلبات متباعدة (HC_AI_LIVE_PAUSE ثانية، الافتراضي 25) لتبقى تحت حد الرموز في الدقيقة للطبقة المجانية.
 
     HC_AI_LIVE_KEY=... HC_AI_LIVE_MODEL=... python tools/ai_explain_live_check.py نتيجة.json
@@ -38,10 +38,10 @@ from hc.schema import init_database  # noqa: E402
 
 
 def main() -> None:
-    key = os.environ.get("HC_AI_LIVE_KEY", "").strip()
+    key = (os.environ.get("HC_DEMO_GROQ_API_KEY") or os.environ.get("HC_AI_LIVE_KEY", "")).strip()
     if not key:
-        sys.exit("ضع المفتاح في متغير البيئة HC_AI_LIVE_KEY (لا تكتبه في ملف).")
-    model = os.environ.get("HC_AI_LIVE_MODEL", "").strip()
+        sys.exit("ضع المفتاح في متغير البيئة HC_DEMO_GROQ_API_KEY (أو HC_AI_LIVE_KEY)، لا في ملف.")
+    model = (os.environ.get("HC_DEMO_GROQ_MODEL") or os.environ.get("HC_AI_LIVE_MODEL", "")).strip()
     if not model:
         sys.exit("ضع معرّف النموذج كما يظهر في حسابكم في HC_AI_LIVE_MODEL (لا نموذج افتراضي).")
     pause = float(os.environ.get("HC_AI_LIVE_PAUSE", "25"))
@@ -72,7 +72,7 @@ def main() -> None:
 
     with eng.connect() as c:
         allergen = {r[0]: r[1] for r in c.execute(text("SELECT name, id FROM allergens"))}
-    cfg = type("Cfg", (), {"ai_api_key": key, "ai_model": model})()
+    cfg = type("Cfg", (), {"ai_api_key": key, "ai_model": model, "ai_provider": "Groq"})()
     results = []
     for rule in ill["rules"]:
         cond = rule["conditions"][0]

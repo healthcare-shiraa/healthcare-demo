@@ -17,3 +17,6 @@ anchor*.json
 *.mp4
 *.webm
 *.mov
+# نتائج أدوات الفحص الحي للذكاء الاصطناعي (منقّحة من المفاتيح لكنها تحوي نصوص الشروح؛ لا تُرفع)
+*_live_check*.json
+groq_ping_result*.json

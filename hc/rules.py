@@ -18,6 +18,7 @@ from .audit import ActionResult, Actor, Ctx, run_action
 from .errors import ValidationFailed
 from .reference import dose_text, parse_dose
 from .timefmt import parse_utc
+from hc.i18n import Msg
 
 RULE_FIELDS = ("code", "type", "severity", "alert_text", "resolution_policy",
                "existing_prescription_policy", "source_note", "conditions")
@@ -42,7 +43,7 @@ def _get_or_create(conn, table: str, key_col: str, key, values: dict) -> int:
         diff = {c: (row[c], v) for c, v in values.items() if str(row[c]) != str(v) and not
                 (isinstance(v, bool) and bool(row[c]) == v)}
         if diff:
-            raise RulesetError(f"{table} '{key}' موجود مسبقًا بقيم مختلفة؛ البيانات المرجعية لا تُعدَّل",
+            raise RulesetError(Msg("{table} '{key}' موجود مسبقًا بقيم مختلفة؛ البيانات المرجعية لا تُعدَّل", table=table, key=key),
                                details={"diff": {k: [str(a), str(b)] for k, (a, b) in diff.items()}})
         return row["id"]
     cols = [key_col, *values]
@@ -59,7 +60,7 @@ def _check_rule(rule: dict, meds: dict, allergens: dict) -> tuple[list[str], lis
         if v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, list) and not v):
             missing.append(f)
         elif f in ENUMS and v not in ENUMS[f]:
-            missing.append(f"{f} (قيمة غير صالحة: {v})")
+            missing.append(Msg('{f} (قيمة غير صالحة: {v})', f=f, v=v))
     conds: list[dict] = []
     conditions_known = isinstance(rule.get("conditions"), list) and bool(rule.get("conditions"))
     for c in rule.get("conditions") or []:
@@ -72,7 +73,7 @@ def _check_rule(rule: dict, meds: dict, allergens: dict) -> tuple[list[str], lis
                           "medication_b_id": meds[c["medication_b"]]})
         else:
             conditions_known = False
-            missing.append(f"conditions (شرط غير صالح أو يشير إلى عنصر غير معرّف: {c})")
+            missing.append(Msg('conditions (شرط غير صالح أو يشير إلى عنصر غير معرّف: {c})', c=c))
     lb = rule.get("lookback_hours")
     if lb is not None and (not isinstance(lb, int) or isinstance(lb, bool) or lb < 0):
         missing.append("lookback_hours (عدد صحيح غير سالب أو null)")
@@ -82,7 +83,7 @@ def _check_rule(rule: dict, meds: dict, allergens: dict) -> tuple[list[str], lis
             missing.append("resolution_requirements (مطلوبة للقاعدة الحرجة القابلة للتسوية)")
         for r in reqs:
             if not str(r.get("text", "")).strip() or r.get("evidence") not in ("confirm", "text"):
-                missing.append(f"resolution_requirements (شرط غير صالح: {r})")
+                missing.append(Msg('resolution_requirements (شرط غير صالح: {r})', r=r))
     return missing, conds, conditions_known
 
 
@@ -92,7 +93,7 @@ KINDS = ("clinical", "test_fixture", "illustrative")
 def ruleset_kind(data: dict) -> str:
     kind = data.get("kind") or ("test_fixture" if data.get("synthetic") else "clinical")
     if kind not in KINDS:
-        raise RulesetError(f"نوع مجموعة قواعد غير معروف: {kind}")
+        raise RulesetError(Msg('نوع مجموعة قواعد غير معروف: {kind}', kind=kind))
     if kind == "clinical" and data.get("synthetic"):
         raise RulesetError("ملف موسوم synthetic لا يمكن أن يكون clinical")
     return kind
@@ -130,7 +131,7 @@ def load_ruleset(ctx: Ctx, data: dict, *, operator: str) -> dict:
         freqs = {}
         for f in data.get("frequencies", []):
             if not isinstance(f.get("interval_hours"), int) or f["interval_hours"] <= 0:
-                raise RulesetError(f"تكرار غير صالح: {f}")
+                raise RulesetError(Msg('تكرار غير صالح: {f}', f=f))
             freqs[f["code"]] = _get_or_create(conn, "frequencies", "code", f["code"],
                                               {"label": f["label"], "interval_hours": f["interval_hours"],
                                                "is_synthetic": synthetic})
@@ -138,14 +139,14 @@ def load_ruleset(ctx: Ctx, data: dict, *, operator: str) -> dict:
         for m in data.get("medications", []):
             lo, hi = parse_dose(m["dose_min"]), parse_dose(m["dose_max"])
             if lo > hi:
-                raise RulesetError(f"نطاق جرعة غير صالح للدواء {m['name']}")
+                raise RulesetError(Msg('نطاق جرعة غير صالح للدواء {name}', name=m['name']))
             mid = _get_or_create(conn, "medications", "name", m["name"],
                                  {"unit": m["unit"], "dose_min": dose_text(lo), "dose_max": dose_text(hi),
                                   "is_synthetic": synthetic})
             meds[m["name"]] = mid
             for code in m.get("frequencies", []):
                 if code not in freqs:
-                    raise RulesetError(f"تكرار غير معرّف {code} للدواء {m['name']}")
+                    raise RulesetError(Msg('تكرار غير معرّف {code} للدواء {name}', code=code, name=m['name']))
                 if not conn.execute(text("SELECT 1 FROM medication_frequencies WHERE medication_id=:m"
                                          " AND frequency_id=:f"), {"m": mid, "f": freqs[code]}).first():
                     conn.execute(text("INSERT INTO medication_frequencies VALUES (:m, :f)"),
@@ -275,7 +276,7 @@ def candidates(conn, *, ruleset_id: int, patient_id: int, medication_id: int,
             for al in allergies:
                 if al["allergen_id"] == r["allergen_id"]:
                     c = Candidate(r["id"], r["code"], r["severity"], r["alert_text"], None, al["id"],
-                                  f"حساسية مسجلة: {al['name']}")
+                                  Msg('حساسية مسجلة: {name}', name=al['name']))
                     if c.key not in seen:
                         seen.add(c.key)
                         out.append(c)
@@ -287,7 +288,7 @@ def candidates(conn, *, ruleset_id: int, patient_id: int, medication_id: int,
                     continue
                 if _overlaps(s, e, parse_utc(o["start_at"]), parse_utc(o["end_at"]) + lb):
                     c = Candidate(r["id"], r["code"], r["severity"], r["alert_text"], o["id"], None,
-                                  f"تداخل مع الوصفة رقم {o['id']} ({o['name']})")
+                                  Msg('تداخل مع الوصفة رقم {id} ({name})', id=o['id'], name=o['name']))
                     if c.key not in seen:
                         seen.add(c.key)
                         out.append(c)

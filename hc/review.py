@@ -23,6 +23,7 @@ from .errors import Conflict, NotFound, ValidationFailed
 from .locking import lock_row
 from .prescriptions import _rx_row, _text_required, alert_state, alerts_for
 from .timefmt import fmt_utc, parse_utc
+from hc.i18n import Join, Msg
 
 PHARMACIST = frozenset({"pharmacist"})
 MAX_DOSES = 2000  # حد تقني لحماية النظام من وصفة تولّد عددًا هائلًا من الجرعات
@@ -76,8 +77,8 @@ def resolve_alert(ctx: Ctx, session: Session, alert_id: int, *, evidence: dict, 
                     unmet.append(q["seq"])
                 items.append((q["id"], None, t))
         if unmet:
-            raise ValidationFailed("لم تُستوفَ كل شروط تسوية القاعدة (الشروط: "
-                                   + "، ".join(str(s) for s in unmet) + "). الملاحظة الحرة لا تحل محل أي شرط.",
+            raise ValidationFailed(Msg("لم تُستوفَ كل شروط تسوية القاعدة (الشروط: {unmet}). الملاحظة الحرة لا تحل محل أي شرط.",
+                                       unmet=Join(str(s) for s in unmet)),
                                    code="requirements_unmet", entity_type="alert", entity_id=str(alert_id),
                                    details={"unmet_requirements": unmet})
         clean_note = screen(" ".join((note or "").split()) or None, "note")
@@ -159,8 +160,8 @@ def approve(ctx: Ctx, session: Session, rx_id: int, *, note=None) -> int:
         if blocking:
             msgs = {"return_only": "قاعدة إعادة إلزامية", "needs_resolution": "تنبيه حرج غير مسوّى",
                     "needs_ack": "تنبيه غير حرج لم يُقرّ به"}
-            raise ValidationFailed("لا يمكن الاعتماد: " + "، ".join(f"{b['code']} ({msgs[b['state']]})"
-                                                                    for b in blocking),
+            raise ValidationFailed(Msg("لا يمكن الاعتماد: {items}", items=Join(
+                                       Msg("{code} ({state})", code=b['code'], state=msgs[b['state']]) for b in blocking)),
                                    code="unresolved_alerts", entity_type="prescription", entity_id=str(rx_id),
                                    details={"blocking": blocking})
         clean_note = screen(" ".join((note or "").split()) or None, "note")

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from sqlalchemy import text
+from hc.i18n import Msg
 
 TRIAL_USERNAMES = {
     "registration": "try.reg",
@@ -87,6 +88,6 @@ def validate_space(conn, space_id, token) -> int:
         raise PermissionDenied("انتهت هذه التجربة. ابدأ تجربة جديدة من صفحة الدخول.",
                                code="trial_space_ended", details={"space_id": space_id})
     if db_now(conn) >= row["expires_at"]:
-        raise PermissionDenied(f"انتهت مدة التجربة ({SPACE_TTL_HOURS} ساعات). ابدأ تجربة جديدة من صفحة الدخول.",
+        raise PermissionDenied(Msg('انتهت مدة التجربة ({SPACE_TTL_HOURS} ساعات). ابدأ تجربة جديدة من صفحة الدخول.', SPACE_TTL_HOURS=SPACE_TTL_HOURS),
                                code="trial_space_expired", details={"space_id": space_id})
     return int(space_id)

@@ -21,7 +21,9 @@ def _login(at, username, password=PASSWORD):
     at.run()
     at.text_input[0].input(username)
     at.text_input[1].input(password)
-    at.button[0].click().run()
+    # عُدّل مع فرع feature/i18n-ai-providers (سلوك مقصود): أول زر في صفحة الدخول صار زر تبديل اللغة
+    # «English»، فيُضغط زر الدخول باسمه بدل موضعه. المقصود نفسه.
+    [b for b in at.button if b.label == "دخول"][0].click().run()
     return at
 
 

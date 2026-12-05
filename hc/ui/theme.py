@@ -11,6 +11,8 @@ from __future__ import annotations
 import html
 
 import streamlit as st
+from hc.i18n import tr
+from hc.i18n import TrDict
 
 TONES = {
     "critical": ("#B42318", "#FEF3F2", "#FDA29B"),
@@ -61,9 +63,9 @@ CSS = """
 :root { --ink:#0F1B2D; --muted:#5B6B7F; --line:#E2E8F0; --bg:#F4F6F9; --brand:#0E6E74; }
 html, body, [data-testid="stAppViewContainer"], [data-testid="stSidebar"], .stMarkdown, .stRadio,
 .stTextInput, .stSelectbox, .stNumberInput, .stDateInput, .stTimeInput, .stTextArea, .stMultiSelect,
-.stCheckbox { direction: rtl; text-align: right; }
-[data-testid="stMarkdownContainer"] { text-align: right; }
-input, textarea { direction: rtl; text-align: right; }
+.stCheckbox { direction: __DIR__; text-align: __START__; }
+[data-testid="stMarkdownContainer"] { text-align: __START__; }
+input, textarea { direction: __DIR__; text-align: __START__; }
 /* الأرقام والأوقات والتواريخ تُقرأ من اليسار لليمين حتى لا تنعكس (17:53 لا 53:17) */
 [data-testid="stTimeInput"] > div:not([data-testid="stWidgetLabel"]), [data-testid="stDateInput"] > div:not([data-testid="stWidgetLabel"]),
 [data-testid="stTimeInputTimeDisplay"], [data-testid="stNumberInput"] input { direction: ltr; }
@@ -76,7 +78,7 @@ footer, [data-testid="stStatusWidget"], [data-testid="stDecoration"] { display: 
 [data-testid="stSidebar"] .stRadio label { width: 100%; padding: 9px 12px; border-radius: 8px; margin: 0;
   transition: background .15s; cursor: pointer; }
 [data-testid="stSidebar"] .stRadio label:hover { background: rgba(255,255,255,.06); }
-[data-testid="stSidebar"] .stRadio label:has(input:checked) { background: #16384C; box-shadow: inset -3px 0 0 #5CC8C2; }
+[data-testid="stSidebar"] .stRadio label:has(input:checked) { background: #16384C; box-shadow: inset __INSET__ 0 0 #5CC8C2; }
 [data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:first-child { display: none; }
 [data-testid="stToolbar"], [data-testid="stMainMenu"] { display: none !important; }
 [data-testid="stSidebar"] hr { border-color: #1F4A62; }
@@ -110,7 +112,7 @@ footer, [data-testid="stStatusWidget"], [data-testid="stDecoration"] { display: 
 .hc-bars .l { color:var(--ink); font-size:13.5px; line-height:1.3; }
 .hc-bars .t { background:#F2F4F7; border-radius:6px; height:14px; overflow:hidden; display:block; }
 .hc-bars .f { display:block; height:100%; border-radius:6px; }
-.hc-bars b { font-variant-numeric: tabular-nums; color:var(--ink); text-align:left; }
+.hc-bars b { font-variant-numeric: tabular-nums; color:var(--ink); text-align:__END__; }
 .hc-kv { display:grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 18px; }
 .hc-kv div span { display:block; color:var(--muted); font-size:12px; }
 .hc-kv div b { color:var(--ink); font-size:14.5px; font-weight:600; }
@@ -247,8 +249,22 @@ div[data-testid="stForm"] { background:#fff; border:1px solid var(--line); borde
 """
 
 
-def inject_css() -> None:
-    st.markdown(CSS, unsafe_allow_html=True)
+CSS_DIR = {  # القيم الفيزيائية الوحيدة التي تتغير بين RTL وLTR؛ الألوان والخطوط كما هي
+    "ar": {"__DIR__": "rtl", "__START__": "right", "__END__": "left", "__INSET__": "-3px"},
+    "en": {"__DIR__": "ltr", "__START__": "left", "__END__": "right", "__INSET__": "3px"},
+}
+
+
+def css_for(lang: str) -> str:
+    out = CSS
+    for k, v in CSS_DIR["en" if lang == "en" else "ar"].items():
+        out = out.replace(k, v)
+    return out
+
+
+def inject_css(lang: str | None = None) -> None:
+    from hc.i18n import get_lang
+    st.markdown(css_for(lang or get_lang()), unsafe_allow_html=True)
 
 
 def e(v) -> str:
@@ -291,15 +307,15 @@ def card(title: str, body_html: str, ic: str | None = None) -> None:
 def initials(name: str) -> str:
     letters = [next((ch for ch in part if ch.isalpha()), "") for part in (name or "").split()]
     letters = [x for x in letters if x]
-    return "".join(letters[:2]) or "؟"
+    return "".join(letters[:2]) or tr('؟')
 
 
-ALLERGY_LABEL = {"not_recorded": "لم تُسجَّل بيانات الحساسية", "none_known": "لا توجد حساسية معروفة"}
+ALLERGY_LABEL = TrDict({"not_recorded": "لم تُسجَّل بيانات الحساسية", "none_known": "لا توجد حساسية معروفة"})
 
 
 def allergy_chip(status: str, allergies: list[str] | None = None) -> str:
     if status == "has_allergies":
-        return chip("حساسية: " + "، ".join(allergies or []), "critical", "alert")
+        return chip(tr('حساسية: ') + tr('، ').join(allergies or []), "critical", "alert")
     if status == "none_known":
         return chip(ALLERGY_LABEL[status], "success", "check")
     return chip(ALLERGY_LABEL["not_recorded"], "warning", "alert")
@@ -307,11 +323,7 @@ def allergy_chip(status: str, allergies: list[str] | None = None) -> str:
 
 def patient_banner(p: dict, allergies: list[str] | None = None) -> None:
     st.markdown(
-        f'<div class="hc-banner"><div class="who"><div class="hc-avatar" style="background:#E6F4F4;color:#0E6E74">'
-        f'{e(initials(p["full_name"]))}</div><div><div class="nm">{e(p["full_name"])}</div>'
-        f'<div class="hc-muted">مريض بالغ · بيانات اصطناعية</div></div></div>'
-        f'<div class="meta"><span>رقم المريض<b>{e(p["mrn"])}</b></span><span>العمر<b>{e(p["age"])}</b></span></div>'
-        f'<div class="alg">{allergy_chip(p["allergy_status"], allergies)}</div></div>',
+        tr('<div class="hc-banner"><div class="who"><div class="hc-avatar" style="background:#E6F4F4;color:#0E6E74">{e}</div><div><div class="nm">{full_name}</div><div class="hc-muted">مريض بالغ · بيانات اصطناعية</div></div></div><div class="meta"><span>رقم المريض<b>{mrn}</b></span><span>العمر<b>{age}</b></span></div><div class="alg">{allergy_chip}</div></div>', e=e(initials(p['full_name'])), full_name=e(p['full_name']), mrn=e(p['mrn']), age=e(p['age']), allergy_chip=allergy_chip(p['allergy_status'], allergies)),
         unsafe_allow_html=True)
 
 
@@ -331,16 +343,13 @@ def env_banner(env: str, synthetic: bool, kind: str | None = None) -> None:
         st.markdown(f'<div class="hc-env" style="background:#FEF3F2;border-color:#FDA29B;color:#912018">'
                     f'{icon("alert", 18, "#B42318")}{ILLUSTRATIVE_WARNING}</div>', unsafe_allow_html=True)
     elif env == "test" or synthetic:
-        st.markdown(f'<div class="hc-env">{icon("flask", 18, "#B54708")}بيئة اختبار — القواعد والأدوية والإعدادات '
-                    f'الحالية وهمية لاختبار آليات النظام، وليست معتمدة سريريًا.</div>', unsafe_allow_html=True)
+        st.markdown(tr('<div class="hc-env">{icon}بيئة اختبار — القواعد والأدوية والإعدادات الحالية وهمية لاختبار آليات النظام، وليست معتمدة سريريًا.</div>', icon=icon('flask', 18, '#B54708')), unsafe_allow_html=True)
     elif env == "demo":
-        st.markdown(f'<div class="hc-env">{icon("info", 18, "#B54708")}نموذج أولي تعليمي — بيانات اصطناعية فقط، '
-                    f'ولا يُستخدم لاتخاذ قرارات علاجية حقيقية.</div>', unsafe_allow_html=True)
+        st.markdown(tr('<div class="hc-env">{icon}نموذج أولي تعليمي — بيانات اصطناعية فقط، ولا يُستخدم لاتخاذ قرارات علاجية حقيقية.</div>', icon=icon('info', 18, '#B54708')), unsafe_allow_html=True)
 
 
 def disclaimer() -> None:
-    st.markdown('<div class="hc-disclaimer">نموذج أولي تعليمي · بيانات اصطناعية فقط · ليس نظامًا سريريًا معتمدًا · '
-                'الذكاء الاصطناعي يشرح التنبيهات فقط ولا يتخذ أي قرار</div>', unsafe_allow_html=True)
+    st.markdown(tr('<div class="hc-disclaimer">نموذج أولي تعليمي · بيانات اصطناعية فقط · ليس نظامًا سريريًا معتمدًا · الذكاء الاصطناعي يشرح التنبيهات فقط ولا يتخذ أي قرار</div>'), unsafe_allow_html=True)
 
 
 def empty(text_: str) -> None:

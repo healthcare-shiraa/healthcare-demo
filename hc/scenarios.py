@@ -32,6 +32,7 @@ from .errors import DomainError, OperationFailed, SetupFailed
 from .reference import get_policies
 from .timefmt import parse_utc
 from .trial import SYNTHETIC_NAMES
+from hc.i18n import Msg
 
 
 @dataclass
@@ -111,7 +112,7 @@ def seed_space(ctx, session: Session, trial_passwords: Mapping[str, str]) -> See
     def as_role(role):
         if role == session.role:
             return session
-        return step(f"دخول {role}", trial_login, ctx, role, trial_passwords, space=space,
+        return step(Msg('دخول {role}', role=role), trial_login, ctx, role, trial_passwords, space=space,
                     action="auth.trial_seed_login", via="scenario_seed")
 
     reg = as_role("registration")
@@ -208,26 +209,21 @@ def _seed_block_scenario(ctx, out: SeedResult, step, doc, ph, patient: dict, int
     if not rx2:
         return
     if not any(a["code"] == inter["code"] and a["severity"] == "critical" for a in rx2["alerts"]):
-        out.problems.append(f"لم يظهر التنبيه الحرج {inter['code']} المتوقع على الوصفة الأحدث؛ سيناريو المنع غير مكتمل.")
+        out.problems.append(Msg('لم يظهر التنبيه الحرج {code} المتوقع على الوصفة الأحدث؛ سيناريو المنع غير مكتمل.', code=inter['code']))
         return
     name = patient["full_name"].replace(" (اصطناعي)", "")
     with ctx.engine.connect() as conn:  # النافذة من الإعداد المعتمد في القاعدة (60 دقيقة في نسخة العرض)
         window = get_policies(conn).get("dose_window_minutes")
     fix = ("أعد الوصفة الأحدث للطبيب (قاعدتها لا تقبل التسوية)" if inter["policy"] == "return_only"
            else "سوِّ التنبيه باستيفاء شروط القاعدة، أو أعد الوصفة للطبيب")
-    timing = (f"الجرعة مستحقة الآن، وتبقى «مستحقة» نحو {window} دقيقة من بدء التجربة (نافذة الإعطاء في إعدادات "
-              "العرض). جرّبها قبل انتهاء هذه المدة؛ بعدها تصبح «فائتة» ويبقى المنع قائمًا، لكن التوثيق سيطلب سبب التأخير."
+    timing = (Msg('الجرعة مستحقة الآن، وتبقى «مستحقة» نحو {window} دقيقة من بدء التجربة (نافذة الإعطاء في إعدادات العرض). جرّبها قبل انتهاء هذه المدة؛ بعدها تصبح «فائتة» ويبقى المنع قائمًا، لكن التوثيق سيطلب سبب التأخير.', window=window)
               if window else "")
     out.block_steps = [
         "للتوضيح: اعتماد الوصفة الأولى تم آليًا عند إنشاء مساحتك، كجزء من إعداد هذا السيناريو التجريبي، "
         "وليس مراجعة أو اعتمادًا سريريًا حقيقيًا. القواعد توضيحية وغير معتمدة سريريًا.",
         *([timing] if timing else []),
-        f"بدور **الممرض**: افتح «جدول الإعطاء» واختر جرعة «{name}» ({patient['mrn']}) من «{old['name']}». "
-        f"ستظهر رسالة «يُمنع توثيق الإعطاء الآن»: على وصفة أحدث للمريض نفسه («{new['name']}») تنبيه حرج "
-        f"غير محلول ({inter['code']}) يشير إلى هذه الوصفة.",
-        f"جرّب التوثيق رغم ذلك: اختر «أُعطيت»، واكتب رقم المريض {patient['mrn']}، وأكّد التحققين، واكتب الجرعة "
-        f"{old['dose']}، ثم اضغط «توثيق». يرفض الخادم العملية ويعرض السبب، ولا يُحفظ أي توثيق، ويُسجَّل الرفض في السجل.",
+        Msg('بدور **الممرض**: افتح «جدول الإعطاء» واختر جرعة «{name}» ({mrn}) من «{name2}». ستظهر رسالة «يُمنع توثيق الإعطاء الآن»: على وصفة أحدث للمريض نفسه («{name3}») تنبيه حرج غير محلول ({code}) يشير إلى هذه الوصفة.', name=name, mrn=patient['mrn'], name2=old['name'], name3=new['name'], code=inter['code']),
+        Msg('جرّب التوثيق رغم ذلك: اختر «أُعطيت»، واكتب رقم المريض {mrn}، وأكّد التحققين، واكتب الجرعة {dose}، ثم اضغط «توثيق». يرفض الخادم العملية ويعرض السبب، ولا يُحفظ أي توثيق، ويُسجَّل الرفض في السجل.', mrn=patient['mrn'], dose=old['dose']),
         "«لم تُعطَ» مع السبب مقبولة دائمًا، ويمكن إحالة الحالة للطبيب.",
-        f"لرفع المنع: بدّل إلى **الصيدلي** وراجع الوصفة الأحدث في «قائمة المراجعة»: {fix}. "
-        "ثم عد إلى **الممرض**: يختفي المنع عن هذه الجرعة.",
+        Msg('لرفع المنع: بدّل إلى **الصيدلي** وراجع الوصفة الأحدث في «قائمة المراجعة»: {fix}. ثم عد إلى **الممرض**: يختفي المنع عن هذه الجرعة.', fix=fix),
     ]

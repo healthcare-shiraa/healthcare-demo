@@ -24,6 +24,7 @@ from .errors import Conflict, NotFound, PermissionDenied, ValidationFailed
 from .locking import lock_row
 from .reference import ConfigMissing, dose_text, get_policies, parse_dose, require_policies
 from .timefmt import UTC, fmt_utc, parse_utc
+from hc.i18n import Join, Msg
 
 DOCTOR = frozenset({"doctor"})
 REASON_MAX = 500
@@ -32,9 +33,9 @@ REASON_MAX = 500
 def _text_required(value, field: str, label: str) -> str:
     v = " ".join((value or "").split())
     if not v:
-        raise ValidationFailed(f"{label} مطلوب", details={"field": field})
+        raise ValidationFailed(Msg('{label} مطلوب', label=label), details={"field": field})
     if len(v) > REASON_MAX:
-        raise ValidationFailed(f"{label} أطول من {REASON_MAX} حرفًا", details={"field": field})
+        raise ValidationFailed(Msg('{label} أطول من {REASON_MAX} حرفًا', label=label, REASON_MAX=REASON_MAX), details={"field": field})
     return screen(v, field)
 
 
@@ -67,16 +68,15 @@ def create_prescription(ctx: Ctx, session: Session, *, patient_id: int, medicati
                                 "تُحمَّل القواعد بعد اعتمادها سريريًا.", details={"missing": "ruleset"})
         kind = R.ruleset_kind_of(conn, rs)
         if not R.kind_allowed(kind, ctx):
-            raise ConfigMissing("مجموعة القواعد المحمّلة من نوع لا يُسمح باستخدامه في هذه البيئة "
-                                f"({kind}). لا يمكن فحص الوصفة.", code="ruleset_kind_not_allowed",
+            raise ConfigMissing(Msg('مجموعة القواعد المحمّلة من نوع لا يُسمح باستخدامه في هذه البيئة ({kind}). لا يمكن فحص الوصفة.', kind=kind), code="ruleset_kind_not_allowed",
                                 details={"kind": kind, "env": ctx.env})
         med = conn.execute(text("SELECT * FROM medications WHERE id = :m"), {"m": medication_id}).mappings().first()
         if med is None:
             raise ValidationFailed("الدواء غير موجود في القائمة المعتمدة للاختبار", details={"field": "medication"})
         blockers = R.blocking_incomplete_rules(conn, rs, medication_id)
         if blockers:
-            raise ConfigMissing("لا يمكن فحص هذا الدواء: توجد قواعد ناقصة تمسّه ولم تُعتمد بعد ("
-                                + "، ".join(b["code"] for b in blockers) + ")",
+            raise ConfigMissing(Msg("لا يمكن فحص هذا الدواء: توجد قواعد ناقصة تمسّه ولم تُعتمد بعد ({codes})",
+                                    codes=Join(b["code"] for b in blockers)),
                                 code="rule_incomplete", details={"incomplete_rules": blockers})
         freq = conn.execute(text(
             "SELECT f.* FROM frequencies f JOIN medication_frequencies mf ON mf.frequency_id = f.id"
@@ -86,15 +86,14 @@ def create_prescription(ctx: Ctx, session: Session, *, patient_id: int, medicati
         d = parse_dose(dose)
         lo, hi = parse_dose(med["dose_min"]), parse_dose(med["dose_max"])
         if not (lo <= d <= hi):
-            raise ValidationFailed(f"الجرعة خارج نطاق الاختبار المعتمد لهذا الدواء ({med['dose_min']}–"
-                                   f"{med['dose_max']} {med['unit']})", details={"field": "dose"})
+            raise ValidationFailed(Msg('الجرعة خارج نطاق الاختبار المعتمد لهذا الدواء ({dose_min}–{dose_max} {unit})', dose_min=med['dose_min'], dose_max=med['dose_max'], unit=med['unit']), details={"field": "dose"})
         try:
             days = int(str(duration_days).strip())
         except ValueError:
             raise ValidationFailed("مدة العلاج يجب أن تكون عددًا صحيحًا من الأيام", details={"field": "duration"})
         max_days = int(pol["max_treatment_days"])
         if not (1 <= days <= max_days):
-            raise ValidationFailed(f"مدة العلاج يجب أن تكون بين 1 و{max_days} يومًا", details={"field": "duration"})
+            raise ValidationFailed(Msg('مدة العلاج يجب أن تكون بين 1 و{max_days} يومًا', max_days=max_days), details={"field": "duration"})
         if not isinstance(start_at, datetime) or start_at.tzinfo is None:
             raise ValidationFailed("وقت بداية العلاج غير صالح", details={"field": "start_at"})
         now = parse_utc(db_now(conn)).replace(second=0, microsecond=0)

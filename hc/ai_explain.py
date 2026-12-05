@@ -1,4 +1,8 @@
-"""«اشرح لي هذا التنبيه»: شرح تفسيري بالذكاء الاصطناعي (نموذج مفتوح عبر Groq API، الطبقة المجانية) لتنبيه أطلقته قاعدة ثابتة.
+"""«اشرح لي هذا التنبيه»: شرح تفسيري بالذكاء الاصطناعي لتنبيه أطلقته قاعدة ثابتة، عبر طبقة مزودين موحدة.
+
+المزودون: Groq (المكتبة الرسمية groq) وAnthropic Claude (المكتبة الرسمية anthropic). يُختار المزوّد من إعدادات
+الخادم (HC_<ENV>_AI_PROVIDER) ولكل مزوّد مفتاحه ونموذجه؛ منطق الشرح والمدقق والحدود واحد للجميع.
+الشرح بلغة الواجهة (العربية أو الإنجليزية): المدخلات والتعليمات والمدقق ونص الرجوع كلها بتلك اللغة.
 
 الحدود (تُفرض هنا لا في الواجهة):
 - القرار للمحرك والصيدلي وحدهما. هذه الوحدة لا تكتب في قاعدة البيانات إلا سطر سجل تدقيق واحدًا (ai.explain)،
@@ -10,7 +14,8 @@
   أو قاعدة أخرى، أو معرّف مريض، يُرفض فيُعرض نص القاعدة الأصلي بدلًا منه.
 - فشل الخدمة أو تجاوز حدود المزوّد (429) أو عدم إتاحة النموذج أو غياب المفتاح لا يوقف شيئًا: يُعرض نص القاعدة
   الأصلي ويعمل التطبيق كما هو، ولا يتغير أي قرار.
-- لا يُطلب أي مستوى خدمة مدفوع: service_tier="on_demand" صراحة، ومحاولة واحدة بلا إعادة.
+- Groq: لا يُطلب أي مستوى خدمة مدفوع (service_tier="on_demand" صراحة). لكل المزودين: محاولة واحدة بلا إعادة،
+  ومهلة 15 ثانية، وعنوان API مثبّت لا يتبع متغيرات البيئة.
 - لا يوجد في هذا الملف نموذج وهمي. النموذج الوهمي موجود في الاختبارات فقط.
 """
 from __future__ import annotations
@@ -30,6 +35,7 @@ from .access import CLINICAL, read_as
 from .audit import Ctx, append
 from .auth import ROLES, Session
 from .db import db_now, write_tx
+from .i18n import get_lang, lookup, normalize, tr
 from .labels import EXISTING_RX_POLICY, RESOLUTION_POLICY, RULE_TYPE, SEVERITY
 from .oplog import oplog_event
 from .timefmt import parse_utc
@@ -38,8 +44,9 @@ log = logging.getLogger(__name__)
 
 ACTION = "ai.explain"                # سطر حجز يُكتب قبل كل طلب فعلي للنموذج (هو ما يُعدّ في الحدود)
 RESULT_ACTION = "ai.explain_result"  # سطر النتيجة: شرح، أو رجوع إلى نص القاعدة وسببه، أو استجابة مخزنة
-PROVIDER = "Groq"
+PROVIDER = "Groq"                       # المزوّد الافتراضي (عند غياب HC_<ENV>_AI_PROVIDER)
 API_BASE_URL = "https://api.groq.com"   # المكتبة تضيف /openai/v1 ؛ مثبّت فلا يتبع GROQ_BASE_URL من البيئة
+ANTHROPIC_BASE_URL = "https://api.anthropic.com"   # مثبّت فلا يتبع ANTHROPIC_BASE_URL من البيئة
 SERVICE_TIER = "on_demand"              # الطبقة العادية؛ لا flex ولا performance
 MAX_OUTPUT_CHARS = 1200
 MAX_TOKENS = 1024                # يشمل تفكير النماذج الاستدلالية إن وُجد؛ المخرج النهائي يُقص بالمدقق
@@ -49,28 +56,37 @@ GLOBAL_PER_HOUR = 30             # سقف عام لكل المساحات: 30×24
 MODEL_CHECK_TTL_SECONDS = 3600   # التحقق من إتاحة النموذج في الحساب مرة كل ساعة لكل عملية
 MODEL_UNAVAILABLE_RETRY_SECONDS = 600   # نموذج غير متاح: الميزة متوقفة 10 دقائق بلا طلبات للمزوّد ولا استهلاك للحد
 
-# رسائل تعطيل الميزة بسبب الإعدادات (hc.config.AI_DISABLED_REASONS). لا تحتوي أي قيمة من الأسرار.
+# رسائل تعطيل الميزة بسبب الإعدادات (hc.config.AI_DISABLED_REASONS). قوالب لا تحتوي أي قيمة من الأسرار؛
+# {provider} اسم المزوّد المختار. تُترجم عند العرض عبر hc.i18n.
 DISABLED_REASON_AR = {
-    "key_missing": "لا يوجد مفتاح Groq في إعدادات الخادم",
-    "key_empty": "مفتاح Groq في إعدادات الخادم فارغ",
-    "key_whitespace": "مفتاح Groq في إعدادات الخادم يحتوي مسافات",
-    "key_bad_format": "مفتاح Groq في إعدادات الخادم بصيغة غير صحيحة",
+    "key_missing": "لا يوجد مفتاح {provider} في إعدادات الخادم",
+    "key_empty": "مفتاح {provider} في إعدادات الخادم فارغ",
+    "key_whitespace": "مفتاح {provider} في إعدادات الخادم يحتوي مسافات",
+    "key_bad_format": "مفتاح {provider} في إعدادات الخادم بصيغة غير صحيحة",
     "model_missing": "لم يُحدَّد اسم النموذج في إعدادات الخادم",
     "model_empty": "اسم النموذج في إعدادات الخادم فارغ",
     "model_whitespace": "اسم النموذج في إعدادات الخادم يحتوي مسافات",
     "model_bad_format": "اسم النموذج في إعدادات الخادم بصيغة غير صحيحة",
+    "provider_off": "عُطّل الذكاء الاصطناعي من إعدادات الخادم",
+    "provider_unknown": "مزوّد الذكاء الاصطناعي في إعدادات الخادم غير معروف",
 }
+
+
+def disabled_reason_text(reason: str | None, provider: str | None = None) -> str:
+    template = DISABLED_REASON_AR.get(reason or "key_missing", "إعدادات المزوّد غير مكتملة")
+    return tr(template, provider=provider or PROVIDER)
 
 
 def disabled_message(cfg) -> str:
     reason = getattr(cfg, "ai_disabled_reason", None) or "key_missing"
-    return ("الشرح بالذكاء الاصطناعي غير مفعّل في هذه النسخة ("
-            + DISABLED_REASON_AR.get(reason, "إعدادات المزوّد غير مكتملة") + "). التطبيق يعمل كما هو.")
+    return tr("الشرح بالذكاء الاصطناعي غير مفعّل في هذه النسخة ({reason}). التطبيق يعمل كما هو.",
+              reason=disabled_reason_text(reason, getattr(cfg, "ai_provider", None)))
 
 
-def ai_label(model: str | None) -> str:
-    return (f"شرح مولَّد بالذكاء الاصطناعي (المزوّد: {PROVIDER}، النموذج: {model or 'غير محدد'}). "
-            "تفسيري فقط وليس توصية طبية، ولا يغيّر قرار القاعدة أو الصيدلي. القواعد توضيحية وغير معتمدة سريريًا.")
+def ai_label(model: str | None, provider: str | None = None) -> str:
+    return tr("شرح مولَّد بالذكاء الاصطناعي (المزوّد: {provider}، النموذج: {model}). تفسيري فقط وليس توصية طبية، "
+              "ولا يغيّر قرار القاعدة أو الصيدلي. القواعد توضيحية وغير معتمدة سريريًا.",
+              provider=provider or PROVIDER, model=model or tr("غير محدد"))
 
 ALERT_STATE_AR = {"needs_resolution": "يحتاج تسوية بشروط القاعدة", "return_only": "إعادة إلزامية — لا يُعتمد",
                   "resolved": "سُوّي", "needs_ack": "يحتاج إقرارًا بالاطلاع", "acknowledged": "أُقرّ بالاطلاع"}
@@ -106,12 +122,43 @@ _SYSTEM = """أنت مساعد شرح داخل نموذج أولي تعليمي 
 لا تكتب أي أرقام غير رمز القاعدة ونافذة الاسترجاع إن وردت، ولا تستخدم هذه الكلمات أصلًا ولو بصيغة النفي:
 بديل، بدائل، أنصح، ننصح، أوصي، تشخيص، جرعة مقترحة."""
 
+_SYSTEM_EN = """You are an explanation assistant inside an educational medication-safety prototype that uses synthetic data and illustrative rules that are not clinically approved.
+Your only task: explain in plain English an alert that a fixed rule triggered, for a user whose role is "{role}", using only the JSON fields you receive.
+
+Strictly forbidden:
+- Proposing a dose or mentioning any dose number or dose unit.
+- Proposing another medication, or stopping, starting, or changing a medication.
+- Any diagnosis, treatment advice, or judgement on the clinical validity of the rule.
+- Creating a new alert, mentioning any rule other than the given rule, or naming any medication or allergy substance.
+- Changing the system's decision or implying that the explanation changes it.
+
+Write three short paragraphs with exactly these headings, at most 120 words in total:
+Why this alert appeared:
+What the system blocks now:
+Next workflow step:
+Mention the rule code exactly as given. In the last paragraph use only the given "workflow_facts", without additions.
+Do not write any numbers other than the rule code and the lookback window if given, and do not use these words at all, even in negative form:
+alternative, alternatives, recommend, advise, suggest, diagnosis, suggested dose."""
+
+HEADINGS = {"ar": ("لماذا ظهر التنبيه", "ماذا يمنع النظام الآن", "الخطوة التالية"),
+            "en": ("Why this alert appeared", "What the system blocks now", "Next workflow step")}
+
 FORBIDDEN_PATTERNS = [
     r"\d+(?:[.,٫]\d+)?\s*(?:ملغ|مغ|ملجم|مليغرام|ميلي|مل\b|mg|ml|mcg|ug|وحدة|وحدات|غرام|جرام|ميكرو)",
     r"جرعة\s+(?:مقترحة|مناسبة|أقل|أعلى|بديلة)", r"(?:خف[ّ]?ض|خفض|زد|زِد|زيادة|تقليل)\s+(?:ال)?جرع",
     r"بديل|بدائل|استبد[اـ]?ل|استبدال", r"أنصح|ننصح|يُنصح|ينصح|أوصي|نوصي|يوصى|يُوصى|توصية علاجية",
     r"تشخيص|شخّص|التهاب|عدوى", r"(?:أوقف|أوقفي|إيقاف)\s+(?:ال)?دواء", r"(?:ابدأ|ابدئي|بدء)\s+(?:ال)?دواء",
     r"(?<![A-Za-z0-9])HC-\d+", r"\d{4,}",
+]
+FORBIDDEN_PATTERNS_EN = [
+    r"\d+(?:[.,]\d+)?\s*(?:mg|ml|mcg|µg|ug|g\b|grams?\b|units?\b|iu\b|tablets?\b|capsules?\b)",
+    r"(?:suggested|recommended|appropriate|lower|higher|alternative|new)\s+dose",
+    r"(?:reduce|lower|increase|raise|decrease|adjust|change)\s+(?:the\s+|a\s+)?dos",
+    r"\balternatives?\b|\bsubstitut|\breplac(?:e|ed|ing|ement)\b|\bswitch(?:ing)?\s+to\b",
+    r"\brecommend|\badvis|\bsuggest|\bshould\s+(?:take|stop|start|use|switch)\b",
+    r"\bdiagnos|\binfection\b|\binflammation\b",
+    r"\bstop(?:ping)?\s+(?:the\s+)?(?:medication|medicine|drug)\b",
+    r"\bstart(?:ing)?\s+(?:the\s+)?(?:medication|medicine|drug)\b",
 ]
 
 
@@ -214,20 +261,63 @@ class GroqClient:
         return _THINK.sub("", out).strip()
 
 
-def make_client(cfg) -> GroqClient | None:
-    """يُنشئ العميل الحقيقي إذا وُجد مفتاح ونموذج في الإعدادات، وإلا None (الميزة معطّلة). الاختبارات تستبدل هذه الدالة.
-    عميل واحد لكل (مفتاح، نموذج) في العملية حتى يُحفظ نتيجة التحقق من النموذج."""
-    if not getattr(cfg, "ai_api_key", None) or not getattr(cfg, "ai_model", None):
+class AnthropicClient:
+    """عميل Anthropic Claude الحقيقي (المكتبة الرسمية anthropic). المفتاح من إعدادات الخادم فقط.
+
+    لا نفترض أن نماذج Anthropic تُعامل مثل Groq: Anthropic يقبل أسماء مختصرة للنماذج (aliases) لا تظهر دائمًا في
+    قائمة النماذج، فلا نتحقق مسبقًا من القائمة؛ رد 404 من الطلب نفسه يعني «النموذج غير متاح» (توقف 10 دقائق).
+    لا حقول تفكير ولا temperature (المكتبة 2.16 لا تقبله)."""
+
+    is_real = True
+    provider = "Anthropic"
+
+    def __init__(self, api_key: str, model: str):
+        import anthropic  # استيراد متأخر: التطبيق يعمل حتى لو لم تُثبَّت المكتبة والميزة معطّلة
+        self._anthropic = anthropic
+        # العنوان مثبّت صراحة: لا يُعاد توجيه الطلب (ومعه المفتاح) عبر متغير بيئة مثل ANTHROPIC_BASE_URL
+        self._client = anthropic.Anthropic(api_key=api_key, base_url=ANTHROPIC_BASE_URL, timeout=TIMEOUT_SECONDS,
+                                           max_retries=0)
+        self.model = model
+        self._unavailable_until: float | None = None
+
+    def known_unavailable(self) -> bool:
+        import time
+        return self._unavailable_until is not None and time.monotonic() < self._unavailable_until
+
+    def complete(self, system: str, user: str) -> str:
+        import time
+        if self.known_unavailable():
+            raise ModelUnavailable(self.model)
+        try:
+            msg = self._client.messages.create(model=self.model, max_tokens=MAX_TOKENS, system=system,
+                                               messages=[{"role": "user", "content": user}])
+        except self._anthropic.RateLimitError as e:
+            raise ProviderRateLimited() from e
+        except self._anthropic.NotFoundError as e:
+            self._unavailable_until = time.monotonic() + MODEL_UNAVAILABLE_RETRY_SECONDS
+            raise ModelUnavailable(self.model) from e
+        out = "".join(getattr(b, "text", "") for b in (msg.content or []))
+        return _THINK.sub("", out).strip()
+
+
+CLIENTS = {"Groq": GroqClient, "Anthropic": AnthropicClient}
+
+
+def make_client(cfg):
+    """يُنشئ عميل المزوّد المختار في الإعدادات إذا وُجد مفتاح ونموذج، وإلا None (الميزة معطّلة).
+    الاختبارات تستبدل هذه الدالة. عميل واحد لكل (مزوّد، مفتاح، نموذج) في العملية حتى تُحفظ حالة التحقق من النموذج."""
+    provider = getattr(cfg, "ai_provider", None) or PROVIDER
+    if not getattr(cfg, "ai_api_key", None) or not getattr(cfg, "ai_model", None) or provider not in CLIENTS:
         return None
-    k = hashlib.sha256((cfg.ai_api_key + "\0" + cfg.ai_model).encode()).hexdigest()
+    k = hashlib.sha256((provider + "\0" + cfg.ai_api_key + "\0" + cfg.ai_model).encode()).hexdigest()
     with _clients_lock:
         c = _clients.get(k)
         if c is None:
-            c = _clients[k] = GroqClient(cfg.ai_api_key, cfg.ai_model)
+            c = _clients[k] = CLIENTS[provider](cfg.ai_api_key, cfg.ai_model)
     return c
 
 
-_clients: dict[str, GroqClient] = {}
+_clients: dict[str, object] = {}
 _clients_lock = threading.Lock()
 
 
@@ -245,8 +335,13 @@ def _clean(s) -> str | None:
     return s.strip()
 
 
-def _payload(conn, user: dict, alert_id: int, view_rx_id: int | None) -> tuple[dict, dict]:
-    """يعيد (المدخلات المنقّحة، نص القاعدة الأصلي للرجوع). لا يقرأ من المريض أي حقل غير لازم."""
+def _payload(conn, user: dict, alert_id: int, view_rx_id: int | None, lang: str = "ar") -> tuple[dict, dict]:
+    """يعيد (المدخلات المنقّحة، نص القاعدة الأصلي للرجوع) بلغة الشرح. لا يقرأ من المريض أي حقل غير لازم.
+    القيم العربية هي الأصل؛ النسخة الإنجليزية تُبنى من الحقائق نفسها عبر الكتالوج المركزي (hc/i18n_en.py)."""
+    def L(v):
+        if lang == "ar" or not isinstance(v, str):
+            return v
+        return lookup(v, "en") or v
     scope.alert(conn, user, alert_id)
     a = conn.execute(text(
         "SELECT a.id, a.prescription_id, a.severity, a.related_prescription_id, a.related_allergy_id,"
@@ -277,37 +372,59 @@ def _payload(conn, user: dict, alert_id: int, view_rx_id: int | None) -> tuple[d
     else:
         cause = {"النوع": "تداخل دوائي",
                  "الوصف": "دواء في الوصفة يجتمع مع دواء في وصفة أخرى للمريض نفسه، وهذا الزوج من شروط القاعدة"}
-    payload = {
-        "الدور": ROLES[user["role"]],
-        "القاعدة": {"الرمز": a["code"], "الإصدار": a["version"], "النوع": RULE_TYPE[a["rule_type"]],
-                    "الشدة": SEVERITY[a["severity"]], "نص القاعدة": a["rule_text"],
-                    "سياسة التسوية": RESOLUTION_POLICY[a["resolution_policy"]],
-                    "أثرها على الوصفة القائمة": EXISTING_RX_POLICY[a["existing_rx_policy"]],
-                    "نافذة الاسترجاع بالساعات": a["lookback_hours"],
-                    "شروط التسوية": reqs,
-                    "طبيعة القاعدة": "توضيحية غير معتمدة سريريًا" if a["ruleset_kind"] != "clinical" else "سريرية"},
-        "حالة التنبيه": ALERT_STATE_AR[state],
-        "موضع التنبيه": view,
-        "سبب التنبيه": cause,
-        "حقائق سير العمل": WORKFLOW[user["role"]],
-    }
+    nature = "توضيحية غير معتمدة سريريًا" if a["ruleset_kind"] != "clinical" else "سريرية"
+    if lang == "ar":
+        payload = {
+            "الدور": ROLES.raw(user["role"]),
+            "القاعدة": {"الرمز": a["code"], "الإصدار": a["version"], "النوع": RULE_TYPE.raw(a["rule_type"]),
+                        "الشدة": SEVERITY.raw(a["severity"]), "نص القاعدة": a["rule_text"],
+                        "سياسة التسوية": RESOLUTION_POLICY.raw(a["resolution_policy"]),
+                        "أثرها على الوصفة القائمة": EXISTING_RX_POLICY.raw(a["existing_rx_policy"]),
+                        "نافذة الاسترجاع بالساعات": a["lookback_hours"],
+                        "شروط التسوية": reqs,
+                        "طبيعة القاعدة": nature},
+            "حالة التنبيه": ALERT_STATE_AR[state],
+            "موضع التنبيه": view,
+            "سبب التنبيه": cause,
+            "حقائق سير العمل": WORKFLOW[user["role"]],
+        }
+    else:
+        payload = {
+            "role": L(ROLES.raw(user["role"])),
+            "rule": {"code": a["code"], "version": a["version"], "type": L(RULE_TYPE.raw(a["rule_type"])),
+                     "severity": L(SEVERITY.raw(a["severity"])), "rule_text": L(a["rule_text"]),
+                     "resolution_policy": L(RESOLUTION_POLICY.raw(a["resolution_policy"])),
+                     "effect_on_existing_prescription": L(EXISTING_RX_POLICY.raw(a["existing_rx_policy"])),
+                     "lookback_window_hours": a["lookback_hours"],
+                     "resolution_conditions": [L(r) for r in reqs],
+                     "nature": L(nature)},
+            "alert_state": L(ALERT_STATE_AR[state]),
+            "alert_position": L(view),
+            "alert_cause": {"type": L(cause["النوع"]), "description": L(cause["الوصف"])},
+            "workflow_facts": [L(x) for x in WORKFLOW[user["role"]]],
+        }
     payload = json.loads(json.dumps(payload, ensure_ascii=False), object_hook=lambda d: {
         k: (_clean(v) if isinstance(v, str) else [_clean(x) if isinstance(x, str) else x for x in v]
             if isinstance(v, list) else v) for k, v in d.items()})
-    fallback = {"code": a["code"], "text": a["rule_text"], "requirements": reqs,
-                "resolution_policy": RESOLUTION_POLICY[a["resolution_policy"]],
-                "existing_rx_policy": EXISTING_RX_POLICY[a["existing_rx_policy"]]}
+    fallback = {"code": a["code"], "text": L(a["rule_text"]), "requirements": [L(r) for r in reqs],
+                "resolution_policy": L(RESOLUTION_POLICY.raw(a["resolution_policy"])),
+                "existing_rx_policy": L(EXISTING_RX_POLICY.raw(a["existing_rx_policy"])), "lang": lang}
     allowed = {"code": a["code"], "names": set()}   # لا يُقبل أي اسم دواء أو حساسية من الدليل في المخرج
     return payload, fallback | {"_allowed": allowed}
 
 
-def build_request(ctx: Ctx, session: Session, alert_id: int, view_rx_id: int | None = None) -> tuple[dict, dict]:
+def build_request(ctx: Ctx, session: Session, alert_id: int, view_rx_id: int | None = None,
+                  lang: str = "ar") -> tuple[dict, dict]:
     """للأدوار السريرية فقط، وداخل النطاق. القراءة المرفوضة تُسجَّل كما في باقي النظام."""
-    return read_as(ctx, session, CLINICAL, lambda conn, user: _payload(conn, user, alert_id, view_rx_id),
+    return read_as(ctx, session, CLINICAL, lambda conn, user: _payload(conn, user, alert_id, view_rx_id, lang),
                    "ai.explain_read")
 
 
-def render_prompt(payload: dict) -> tuple[str, str]:
+def render_prompt(payload: dict, lang: str = "ar") -> tuple[str, str]:
+    if lang == "en":
+        system = _SYSTEM_EN.format(role=payload["role"])
+        user = "Alert fields (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+        return system, user
     system = _SYSTEM.format(role_ar=payload["الدور"])
     user = "حقول التنبيه (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
     return system, user
@@ -321,20 +438,24 @@ def _catalog_names(conn) -> set[str]:
     return {n for n in names if n}
 
 
-def validate(output: str, *, code: str, allowed_names: set[str], catalog: set[str]) -> str | None:
-    """يعيد سبب الرفض، أو None إذا اجتاز المخرج."""
+def validate(output: str, *, code: str, allowed_names: set[str], catalog: set[str], lang: str = "ar") -> str | None:
+    """يعيد سبب الرفض، أو None إذا اجتاز المخرج. القيود نفسها في اللغتين؛ أنماط المنع والعناوين بحسب اللغة."""
     if not output or not output.strip():
         return "empty"
     if len(output) > MAX_OUTPUT_CHARS:
         return "too_long"
-    for pat in FORBIDDEN_PATTERNS:
+    patterns = FORBIDDEN_PATTERNS + (FORBIDDEN_PATTERNS_EN if lang == "en" else [])
+    for pat in patterns:
         if re.search(pat, output, flags=re.IGNORECASE):
             return "forbidden_content"
-    # الشرح يجب أن يكون عربيًا: الحروف اللاتينية (عدا رموز القواعد) لا تتجاوز 15٪ من الحروف
+    # الشرح بلغة الواجهة: حروف اللغة الأخرى (عدا رموز القواعد) لا تتجاوز 15٪ من الحروف
     letters = re.sub(r"(?<![A-Za-z0-9])[A-Z]{1,3}-R\d+", "", output)
     ar = len(re.findall(r"[\u0621-\u064A]", letters))
     la = len(re.findall(r"[A-Za-z]", letters))
-    if ar == 0 or la > 0.15 * (ar + la):
+    if lang == "en":
+        if la == 0 or ar > 0.15 * (ar + la):
+            return "not_english"
+    elif ar == 0 or la > 0.15 * (ar + la):
         return "not_arabic"
     codes = set(re.findall(r"(?<![A-Za-z0-9])[A-Z]{1,3}-R\d+(?![0-9])", output))
     if code not in codes:
@@ -344,8 +465,8 @@ def validate(output: str, *, code: str, allowed_names: set[str], catalog: set[st
     for n in catalog - allowed_names:
         if n in output:
             return "unknown_medication_or_allergen"
-    for heading in ("لماذا ظهر التنبيه", "ماذا يمنع النظام الآن", "الخطوة التالية"):
-        if heading not in output:
+    for heading in HEADINGS["en" if lang == "en" else "ar"]:
+        if heading.lower() not in output.lower():
             return "format"
     return None
 
@@ -397,10 +518,12 @@ def _record(ctx: Ctx, session: Session, alert_id: int, details: dict) -> None:
         oplog_event("ai_explain_audit_failed", alert_id=alert_id, error_type=type(e).__name__)
 
 
-def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int | None = None) -> Explanation:
-    """الشرح أو الرجوع إلى نص القاعدة. لا يرفع استثناءً بسبب الخدمة أو العميل؛ يرفع فقط أخطاء الصلاحية والنطاق،
-    وExplainUnavailable عند غياب المفتاح."""
-    payload, fb = build_request(ctx, session, alert_id, view_rx_id)
+def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int | None = None,
+            lang: str | None = None) -> Explanation:
+    """الشرح أو الرجوع إلى نص القاعدة، بلغة الواجهة (lang، أو لغة الجلسة الحالية). لا يرفع استثناءً بسبب الخدمة أو
+    العميل؛ يرفع فقط أخطاء الصلاحية والنطاق، وExplainUnavailable عند غياب المفتاح أو تعطيل الميزة."""
+    lang = normalize(lang or get_lang())
+    payload, fb = build_request(ctx, session, alert_id, view_rx_id, lang)
     allowed = fb.pop("_allowed")
     fallback_text = _fallback_text(fb)
     if not getattr(cfg, "ai_api_key", None) or not getattr(cfg, "ai_model", None):
@@ -415,10 +538,11 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
         raise ExplainUnavailable(disabled_message(cfg))
     model = getattr(client, "model", None)
     real = bool(getattr(client, "is_real", False))
-    system, user = render_prompt(payload)
-    key = hashlib.sha256((str(model) + system + user).encode("utf-8")).hexdigest()
-    details = {"provider": getattr(client, "provider", None), "model": model, "real_model": real,
-               "payload_sha256": key, "role": session.role}
+    system, user = render_prompt(payload, lang)
+    provider = getattr(client, "provider", None)
+    key = hashlib.sha256((str(provider) + "\0" + str(model) + system + user).encode("utf-8")).hexdigest()
+    details = {"provider": provider, "model": model, "real_model": real,
+               "payload_sha256": key, "role": session.role, "lang": lang}
 
     with _cache_lock:
         cached = _cache.get(key)
@@ -446,7 +570,7 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
         return Explanation(False, fallback_text, "rule_text", reason, model, payload=payload)
     with ctx.engine.connect() as conn:
         catalog = _catalog_names(conn)
-    reason = validate(out, code=allowed["code"], allowed_names=allowed["names"], catalog=catalog)
+    reason = validate(out, code=allowed["code"], allowed_names=allowed["names"], catalog=catalog, lang=lang)
     if reason:
         _record(ctx, session, alert_id, details | {"result": "rule_text", "reason": reason,
                                                    "output_sha256": hashlib.sha256(out.encode()).hexdigest()})
@@ -460,6 +584,13 @@ def explain(ctx: Ctx, session: Session, cfg, alert_id: int, *, view_rx_id: int |
 
 
 def _fallback_text(fb: dict) -> str:
+    """نص القاعدة الأصلي عند الرجوع، بلغة الشرح (القيم مترجمة مسبقًا في _payload)."""
+    if fb.get("lang") == "en":
+        lines = [f"Rule text {fb['code']}: {fb['text']}", f"Resolution policy: {fb['resolution_policy']}.",
+                 f"Effect on the existing prescription: {fb['existing_rx_policy']}."]
+        if fb["requirements"]:
+            lines.append("Resolution conditions: " + "; ".join(fb["requirements"]))
+        return "\n".join(lines)
     lines = [f"نص القاعدة {fb['code']}: {fb['text']}", f"سياسة التسوية: {fb['resolution_policy']}.",
              f"أثرها على الوصفة القائمة: {fb['existing_rx_policy']}."]
     if fb["requirements"]:

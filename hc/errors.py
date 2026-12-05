@@ -3,6 +3,7 @@
 DomainError: خطأ متوقع (صلاحية، تحقق، تعارض). يُرفض فيه الطلب ولا يُحفظ شيء،
 ويُسجَّل الرفض في سجل التدقيق بمعاملة مستقلة.
 """
+from hc.i18n import Msg
 
 
 class DomainError(Exception):
@@ -69,14 +70,11 @@ class OperationFailed(Exception):
     def __init__(self, *, audit_persisted: bool, connection_failure: bool):
         self.audit_persisted = audit_persisted
         self.connection_failure = connection_failure
-        if connection_failure:
-            msg = "تعذر الاتصال بقاعدة البيانات. لم يُحفظ أي شيء."
-        else:
-            msg = "حدث خطأ غير متوقع. لم يُحفظ أي شيء."
-        if audit_persisted:
-            msg += " سُجّل الخطأ في سجل التدقيق."
-        else:
-            msg += " تعذر تسجيل الخطأ في قاعدة البيانات، وكُتب في سجل التشغيل الخارجي."
+        head = (Msg("تعذر الاتصال بقاعدة البيانات. لم يُحفظ أي شيء.") if connection_failure
+                else Msg("حدث خطأ غير متوقع. لم يُحفظ أي شيء."))
+        tail = (Msg("سُجّل الخطأ في سجل التدقيق.") if audit_persisted
+                else Msg("تعذر تسجيل الخطأ في قاعدة البيانات، وكُتب في سجل التشغيل الخارجي."))
+        msg = Msg("{head} {tail}", head=head, tail=tail)
         super().__init__(msg)
         self.message = msg
 

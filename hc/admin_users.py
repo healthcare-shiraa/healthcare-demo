@@ -16,6 +16,7 @@ from .db import db_now
 from .errors import Conflict, NotFound, ValidationFailed
 from .known_test_secrets import forbidden_here
 from .trial import TRIAL_FULL_NAMES, TRIAL_PREFIX, TRIAL_USERNAMES
+from hc.i18n import Msg
 
 _USERNAME_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,31}$")
 
@@ -41,10 +42,10 @@ def create_user(ctx: Ctx, *, operator: str, username: str, full_name: str, role:
         if not _USERNAME_RE.match(username):
             raise ValidationFailed("اسم المستخدم: حروف إنجليزية صغيرة وأرقام، من 3 إلى 32 حرفًا، ويبدأ بحرف")
         if username.startswith(TRIAL_PREFIX):
-            raise ValidationFailed(f"البادئة {TRIAL_PREFIX} محجوزة للحسابات التجريبية العامة (create-trial)",
+            raise ValidationFailed(Msg('البادئة {TRIAL_PREFIX} محجوزة للحسابات التجريبية العامة (create-trial)', TRIAL_PREFIX=TRIAL_PREFIX),
                                    code="reserved_prefix")
         if role not in ROLES:
-            raise ValidationFailed(f"دور غير معروف: {role}")
+            raise ValidationFailed(Msg('دور غير معروف: {role}', role=role))
         if not (full_name or "").strip():
             raise ValidationFailed("الاسم مطلوب")
         _reject_test_password(ctx, password)
@@ -70,7 +71,7 @@ def create_trial_user(ctx: Ctx, *, operator: str, role: str, password: str) -> i
 
     def fn(conn) -> ActionResult:
         if role not in TRIAL_USERNAMES:
-            raise ValidationFailed(f"دور غير معروف: {role}")
+            raise ValidationFailed(Msg('دور غير معروف: {role}', role=role))
         username = TRIAL_USERNAMES[role]
         _reject_test_password(ctx, password)
         existing = conn.execute(text(
@@ -82,17 +83,17 @@ def create_trial_user(ctx: Ctx, *, operator: str, role: str, password: str) -> i
             # وجود الاسم وحده لا يكفي: لا يُعدّ حسابًا تجريبيًا صالحًا إلا إذا تحقق كل شرط يتطلبه الدخول التجريبي
             d = {"username": username, "role": role}
             if not existing["registered"]:
-                raise Conflict(f"الاسم {username} مستخدم لحساب غير مسجل كحساب تجريبي. راجعه يدويًا.",
+                raise Conflict(Msg('الاسم {username} مستخدم لحساب غير مسجل كحساب تجريبي. راجعه يدويًا.', username=username),
                                code="trial_username_taken_not_trial", details=d)
             if existing["role"] != role:
-                raise Conflict(f"الحساب التجريبي {username} مسجل بدور مختلف ({existing['role']}). راجعه يدويًا.",
+                raise Conflict(Msg('الحساب التجريبي {username} مسجل بدور مختلف ({role}). راجعه يدويًا.', username=username, role=existing['role']),
                                code="trial_role_mismatch", details={**d, "existing_role": existing["role"]})
             if not existing["is_active"]:
-                raise Conflict(f"الحساب التجريبي {username} موجود لكنه موقوف.", code="trial_exists_inactive", details=d)
+                raise Conflict(Msg('الحساب التجريبي {username} موجود لكنه موقوف.', username=username), code="trial_exists_inactive", details=d)
             if not _check_password(password, existing["password_hash"]):
-                raise Conflict(f"الحساب التجريبي {username} موجود بكلمة سر لا تطابق السر المُعطى.",
+                raise Conflict(Msg('الحساب التجريبي {username} موجود بكلمة سر لا تطابق السر المُعطى.', username=username),
                                code="trial_exists_password_mismatch", details=d)
-            raise Conflict(f"الحساب التجريبي {username} موجود مسبقًا ومطابق.", code="trial_exists", details=d)
+            raise Conflict(Msg('الحساب التجريبي {username} موجود مسبقًا ومطابق.', username=username), code="trial_exists", details=d)
         pw_hash = hash_password(password)
         uid = conn.execute(text(
             "INSERT INTO users (username, password_hash, full_name, role) VALUES (:u, :h, :n, :r)"

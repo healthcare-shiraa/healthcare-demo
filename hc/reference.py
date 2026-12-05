@@ -12,6 +12,8 @@ from sqlalchemy import text
 
 from .audit import ActionResult, Actor, Ctx, run_action
 from .errors import ValidationFailed
+from hc.i18n import Join, Msg
+from hc.i18n import Msg
 
 POLICY_KEYS = {
     "dose_window_minutes": "النافذة الزمنية لتسجيل الجرعة (بالدقائق، قبل الموعد وبعده)",
@@ -28,16 +30,16 @@ class ConfigMissing(ValidationFailed):
 def validate_policy(key: str, value: str) -> str:
     v = (value or "").strip()
     if key not in POLICY_KEYS:
-        raise ValidationFailed(f"إعداد غير معروف: {key}")
+        raise ValidationFailed(Msg('إعداد غير معروف: {key}', key=key))
     if key in ("dose_window_minutes", "max_treatment_days"):
         if not v.isdigit() or int(v) <= 0:
-            raise ValidationFailed(f"{key}: يجب أن يكون عددًا صحيحًا موجبًا")
+            raise ValidationFailed(Msg('{key}: يجب أن يكون عددًا صحيحًا موجبًا', key=key))
     elif key == "late_documentation_max_hours":
         if v != "none" and not v.isdigit():
-            raise ValidationFailed(f"{key}: عدد صحيح من الساعات أو none")
+            raise ValidationFailed(Msg('{key}: عدد صحيح من الساعات أو none', key=key))
     elif key == "missed_dose_sequence_policy":
         if v not in ("strict", "warn"):
-            raise ValidationFailed(f"{key}: strict أو warn")
+            raise ValidationFailed(Msg('{key}: strict أو warn', key=key))
     return v
 
 
@@ -52,8 +54,8 @@ def require_policies(conn, *keys: str) -> dict[str, str]:
     pol = get_policies(conn)
     missing = [k for k in keys if k not in pol]
     if missing:
-        raise ConfigMissing("هذه العملية تحتاج إعدادات تشغيلية لم تُعتمد بعد: "
-                            + "، ".join(POLICY_KEYS[k] for k in missing),
+        raise ConfigMissing(Msg("هذه العملية تحتاج إعدادات تشغيلية لم تُعتمد بعد: {items}",
+                                items=Join(POLICY_KEYS[k] for k in missing)),
                             details={"missing_settings": missing})
     return pol
 

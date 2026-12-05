@@ -115,7 +115,7 @@ def test_R5_explain_with_disabled_config_raises_unavailable_with_reason(demo):
         cfg = _cfg(raw)
         with pytest.raises(AX.ExplainUnavailable) as ei:
             AX.explain(demo.app, v.ph, cfg, crit["id"])
-        assert AX.DISABLED_REASON_AR[reason] in str(ei.value)
+        assert AX.disabled_reason_text(reason, "Groq") in str(ei.value)
         _no_secret(str(ei.value))
     after = (len(demo.audit_rows(action="ai.explain")), len(demo.audit_rows(action="ai.explain_result")))
     assert after == before                                  # لا حجز ولا نتيجة: لم يُحاوَل أي طلب
@@ -163,16 +163,16 @@ def _pharmacist_with(tmp_path, secrets_extra: dict):
 
 
 APP_CASES = {   # الحالة: (أسرار إضافية، نص السبب المتوقع أو None إن كانت الميزة مفعّلة)
-    "key_missing": ({}, AX.DISABLED_REASON_AR["key_missing"]),
-    "key_empty": ({"HC_TEST_GROQ_API_KEY": "", "HC_TEST_GROQ_MODEL": DUMMY_MODEL}, AX.DISABLED_REASON_AR["key_empty"]),
+    "key_missing": ({}, AX.disabled_reason_text("key_missing", "Groq")),
+    "key_empty": ({"HC_TEST_GROQ_API_KEY": "", "HC_TEST_GROQ_MODEL": DUMMY_MODEL}, AX.disabled_reason_text("key_empty", "Groq")),
     "key_spaces": ({"HC_TEST_GROQ_API_KEY": SENT + "  ", "HC_TEST_GROQ_MODEL": DUMMY_MODEL},
-                   AX.DISABLED_REASON_AR["key_whitespace"]),
+                   AX.disabled_reason_text("key_whitespace", "Groq")),
     "key_bad_format": ({"HC_TEST_GROQ_API_KEY": "sk-ant-" + SENT_TAIL * 3, "HC_TEST_GROQ_MODEL": DUMMY_MODEL},
-                       AX.DISABLED_REASON_AR["key_bad_format"]),
+                       AX.disabled_reason_text("key_bad_format", "Groq")),
     "key_non_string": ({"HC_TEST_GROQ_API_KEY": 123456789, "HC_TEST_GROQ_MODEL": DUMMY_MODEL},
-                       AX.DISABLED_REASON_AR["key_bad_format"]),
-    "model_missing": ({"HC_TEST_GROQ_API_KEY": SENT}, AX.DISABLED_REASON_AR["model_missing"]),
-    "model_bad": ({"HC_TEST_GROQ_API_KEY": SENT, "HC_TEST_GROQ_MODEL": "a b"}, AX.DISABLED_REASON_AR["model_whitespace"]),
+                       AX.disabled_reason_text("key_bad_format", "Groq")),
+    "model_missing": ({"HC_TEST_GROQ_API_KEY": SENT}, AX.disabled_reason_text("model_missing", "Groq")),
+    "model_bad": ({"HC_TEST_GROQ_API_KEY": SENT, "HC_TEST_GROQ_MODEL": "a b"}, AX.disabled_reason_text("model_whitespace", "Groq")),
     "valid": ({"HC_TEST_GROQ_API_KEY": SENT, "HC_TEST_GROQ_MODEL": DUMMY_MODEL}, None),
 }
 

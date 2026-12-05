@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Connection, Engine
 
 from .errors import EnvironmentMismatch
+from hc.i18n import Msg
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
 PG_LOCK_TIMEOUT_MS = 5000
@@ -104,4 +105,4 @@ def check_db_env(engine: Engine, expected_env: str) -> None:
     if actual is None:
         raise EnvironmentMismatch("قاعدة البيانات غير مهيأة (لا يوجد اسم بيئة محفوظ فيها)")
     if actual != expected_env:
-        raise EnvironmentMismatch(f"الإعدادات تخص بيئة '{expected_env}' لكن القاعدة تخص بيئة '{actual}'")
+        raise EnvironmentMismatch(Msg("الإعدادات تخص بيئة '{expected_env}' لكن القاعدة تخص بيئة '{actual}'", expected_env=expected_env, actual=actual))

@@ -18,9 +18,27 @@ from hc.ui import doctor, insights, nurse, pharmacist, registration
 from hc.scenarios import GUIDE, start_seeded_trial
 from hc.ui.common import UI, show_error
 from hc.ui.theme import LOGO, disclaimer, e, env_banner, icon, initials, inject_css, logo
+from hc.i18n import LANG_NAMES, normalize, set_lang, tr
 
 st.set_page_config(page_title="Health Care", page_icon="⚕️", layout="wide", initial_sidebar_state="auto")
-inject_css()
+
+# اللغة: الرابط (?lang=en) ثم الجلسة ثم العربية افتراضيًا. تبقى عند التنقل وإعادة التحميل وبعد الخروج
+# (st.session_state يُمسح عند الخروج، والرابط يبقى).
+LANG = set_lang(st.query_params.get("lang") or st.session_state.get("lang") or "ar")
+st.session_state["lang"] = LANG
+if st.query_params.get("lang") != LANG:
+    st.query_params["lang"] = LANG
+inject_css(LANG)
+
+
+def _lang_toggle(key: str) -> None:
+    """زر تبديل اللغة: يعرض اسم اللغة الأخرى بلغتها."""
+    other = "en" if LANG == "ar" else "ar"
+    if st.button(LANG_NAMES[other], key=f"lang_{key}", icon=":material/translate:", width="stretch",
+                 help=tr('تبديل لغة الواجهة')):
+        st.session_state["lang"] = normalize(other)
+        st.query_params["lang"] = other
+        st.rerun()
 
 ROLE_PAGES = {"registration": registration, "doctor": doctor, "pharmacist": pharmacist, "nurse": nurse}
 
@@ -32,8 +50,8 @@ def get_runtime():
     check_db_env(engine, cfg.env)
     missing = missing_tables(engine)
     if missing:
-        raise ConfigError("قاعدة البيانات تحتاج تحديث المخطط لهذه النسخة (شغّل init-database). الجداول الناقصة: "
-                          + "، ".join(missing))
+        raise ConfigError(tr('قاعدة البيانات تحتاج تحديث المخطط لهذه النسخة (شغّل init-database). الجداول الناقصة: ')
+                          + tr('، ').join(missing))
     return Ctx(engine=engine, hmac_key=cfg.audit_hmac_key, env=cfg.env,
                allow_illustrative=cfg.allow_illustrative), cfg
 
@@ -41,7 +59,7 @@ def get_runtime():
 try:
     ctx, cfg = get_runtime()
 except (ConfigError, EnvironmentMismatch) as err:
-    st.error(f"لا يمكن تشغيل التطبيق: {err}")
+    st.error(tr('لا يمكن تشغيل التطبيق: {err}', err=err))
     st.stop()
 
 try:
@@ -53,10 +71,10 @@ session: Session | None = st.session_state.get("session")
 
 # ---------------------------------------------------------------- الدخول
 TRIAL_CARDS = (  # الترتيب يتبع دورة العمل
-    ("registration", "idcard", "جرّب كموظف تسجيل", "يسجّل مريضًا اصطناعيًا ويوثّق حالة الحساسية."),
-    ("doctor", "steth", "جرّب كطبيب", "ينشئ وصفة؛ يفحصها النظام بالقواعد الثابتة قبل إرسالها."),
-    ("pharmacist", "pill", "جرّب كصيدلي", "يراجع التنبيهات ويسوّيها، ثم يعتمد الوصفة أو يعيدها."),
-    ("nurse", "syringe", "جرّب كممرض", "يتحقق من المريض والجرعة ثم يوثّق الإعطاء أو عدمه."),
+    ("registration", "idcard", tr('جرّب كموظف تسجيل'), tr('يسجّل مريضًا اصطناعيًا ويوثّق حالة الحساسية.')),
+    ("doctor", "steth", tr('جرّب كطبيب'), tr('ينشئ وصفة؛ يفحصها النظام بالقواعد الثابتة قبل إرسالها.')),
+    ("pharmacist", "pill", tr('جرّب كصيدلي'), tr('يراجع التنبيهات ويسوّيها، ثم يعتمد الوصفة أو يعيدها.')),
+    ("nurse", "syringe", tr('جرّب كممرض'), tr('يتحقق من المريض والجرعة ثم يوثّق الإعطاء أو عدمه.')),
 )
 ROLE_ICON = {"registration": "idcard", "doctor": "steth", "pharmacist": "pill", "nurse": "syringe"}
 
@@ -71,21 +89,21 @@ def _to_login(notice: str | None = None) -> None:
 
 def _login_form() -> None:
     with st.form("login"):
-        st.markdown("**تسجيل الدخول**")
-        username = st.text_input("اسم المستخدم")
-        password = st.text_input("كلمة السر", type="password")
-        if st.form_submit_button("دخول", type="primary", icon=":material/login:", width="stretch"):
+        st.markdown(tr('**تسجيل الدخول**'))
+        username = st.text_input(tr('اسم المستخدم'))
+        password = st.text_input(tr('كلمة السر'), type="password")
+        if st.form_submit_button(tr('دخول'), type="primary", icon=":material/login:", width="stretch"):
             try:
                 st.session_state["session"] = login(ctx, username, password)
                 st.rerun()
             except (DomainError, OperationFailed) as err:
                 show_error(err)
-    st.caption("حسابات الفريق يُنشئها فريق المشروع من خارج التطبيق؛ لا يوجد تسجيل ذاتي.")
+    st.caption(tr('حسابات الفريق يُنشئها فريق المشروع من خارج التطبيق؛ لا يوجد تسجيل ذاتي.'))
 
 
 def _start_trial(role: str) -> None:
     try:
-        with st.spinner("نجهّز مساحة تجربتك والمرضى الاصطناعيين…"):
+        with st.spinner(tr('نجهّز مساحة تجربتك والمرضى الاصطناعيين…')):
             s, seed = start_seeded_trial(ctx, role, cfg.trial_passwords)
     except (DomainError, OperationFailed) as err:
         show_error(err)
@@ -101,29 +119,29 @@ def _start_trial(role: str) -> None:
 if session is None:
     _, mid, _ = st.columns([1, 2.4, 1])
     with mid:
-        st.markdown(f'<div class="hc-login-hero">{logo(56)}<h1>Health Care</h1>'
-                    f'<p>نظام سلامة استخدام الأدوية · المستشفى الافتراضي</p></div>', unsafe_allow_html=True)
+        _, lcol = st.columns([3, 1])
+        with lcol:
+            _lang_toggle("login")
+        st.markdown(tr('<div class="hc-login-hero">{logo}<h1>Health Care</h1><p>نظام سلامة استخدام الأدوية · المستشفى الافتراضي</p></div>', logo=logo(56)), unsafe_allow_html=True)
         env_banner(cfg.env, summary["synthetic"], summary["kind"])
         if "login_notice" in st.session_state:
             st.info(st.session_state.pop("login_notice"), icon=":material/info:")
         cards = [c for c in TRIAL_CARDS if c[0] in cfg.trial_passwords]
         if cards:
-            st.markdown('<div class="hc-try-intro"><h2>جرّب النظام دون تسجيل</h2><p>اختر دورًا لتبدأ. تحصل على '
-                        'مساحة تجربة خاصة بك فيها مرضى اصطناعيون جاهزون، ولا يراها زائر آخر. يمكنك تبديل الدور '
-                        'داخل المساحة نفسها لإكمال الدورة. القواعد توضيحية وغير معتمدة سريريًا.</p></div>',
+            st.markdown(tr('<div class="hc-try-intro"><h2>جرّب النظام دون تسجيل</h2><p>اختر دورًا لتبدأ. تحصل على مساحة تجربة خاصة بك فيها مرضى اصطناعيون جاهزون، ولا يراها زائر آخر. يمكنك تبديل الدور داخل المساحة نفسها لإكمال الدورة. القواعد توضيحية وغير معتمدة سريريًا.</p></div>'),
                         unsafe_allow_html=True)
             for i in range(0, len(cards), 2):
                 cols = st.columns(2, gap="medium")
                 for col, (role, ic, label, desc) in zip(cols, cards[i:i + 2]):
                     with col, st.container(key=f"hc_rolecard_{role}"):
                         st.markdown(f'<div class="hc-role"><div class="ic">{icon(ic, 22, "#0E6E74")}</div>'
-                                    f'<div><b>{e(ROLES[role])}</b><span>{e(desc)}</span></div></div>',
+                                    f'<div><b>{e(tr(ROLES[role]))}</b><span>{e(desc)}</span></div></div>',
                                     unsafe_allow_html=True)
                         if st.button(label, key=f"try_{role}", type="primary", width="stretch",
                                      icon=":material/play_arrow:"):
                             _start_trial(role)
-            st.caption("تحديث الصفحة أو فتح تبويب أو جهاز آخر يبدأ تجربة جديدة بمساحة جديدة.")
-            with st.expander("دخول أعضاء فريق المشروع", icon=":material/lock:"):
+            st.caption(tr('تحديث الصفحة أو فتح تبويب أو جهاز آخر يبدأ تجربة جديدة بمساحة جديدة.'))
+            with st.expander(tr('دخول أعضاء فريق المشروع'), icon=":material/lock:"):
                 _login_form()
         else:
             _login_form()
@@ -139,15 +157,15 @@ def _exit() -> None:
     if session.is_trial:
         try:
             end_trial(ctx, session)
-            msg = "انتهت تجربتك، وأُلغيت مساحتها في الخادم. يمكنك بدء تجربة جديدة."
+            msg = tr('انتهت تجربتك، وأُلغيت مساحتها في الخادم. يمكنك بدء تجربة جديدة.')
         except (DomainError, OperationFailed):
-            msg = "انتهت جلسة التجربة. يمكنك بدء تجربة جديدة."
+            msg = tr('انتهت جلسة التجربة. يمكنك بدء تجربة جديدة.')
     else:
         try:
             logout(ctx, session)
         except (DomainError, OperationFailed):
             pass
-        msg = "سُجّل خروجك."
+        msg = tr('سُجّل خروجك.')
     _to_login(msg)
 
 
@@ -158,77 +176,79 @@ def _switch(role: str) -> None:
         show_error(err)
         return
     st.session_state["session"] = new
-    st.session_state["flash"] = f"أنت الآن تعمل بدور {ROLES[role]} داخل مساحة تجربتك نفسها."
+    st.session_state["flash"] = tr('أنت الآن تعمل بدور {v} داخل مساحة تجربتك نفسها.', v=tr(ROLES[role]))
     st.rerun()
 
 
-exit_label = "إنهاء التجربة" if session.is_trial else "تسجيل الخروج"
+exit_label = tr('إنهاء التجربة') if session.is_trial else tr('تسجيل الخروج')
 with st.sidebar:
-    st.markdown(f'<div class="hc-brand">{LOGO}<div><b>Health Care</b><small>سلامة استخدام الأدوية</small></div></div>'
-                f'<div class="hc-user"><div class="hc-avatar">{e(initials(session.full_name))}</div><div>'
-                f'<div class="n">{e(session.full_name)}</div><div class="r">{e(ROLES[session.role])}</div>'
-                + ('<span class="hc-trial-chip">حساب تجريبي عام</span>' if session.is_trial else '')
+    st.markdown(tr('<div class="hc-brand">{LOGO}<div><b>Health Care</b><small>سلامة استخدام الأدوية</small></div></div><div class="hc-user"><div class="hc-avatar">{e}</div><div><div class="n">{full_name}</div><div class="r">{e2}</div>', LOGO=LOGO, e=e(initials(tr(session.full_name))), full_name=e(session.full_name), e2=e(tr(ROLES[session.role])))
+                + (tr('<span class="hc-trial-chip">حساب تجريبي عام</span>') if session.is_trial else '')
                 + '</div></div>', unsafe_allow_html=True)
     if summary["ruleset"]:
-        kind_ar = {"test_fixture": " (وهمية للاختبار)", "illustrative": " (توضيحية — غير معتمدة)"}
-        st.caption(f"مجموعة القواعد الفعّالة: إصدار {summary['ruleset']}" + kind_ar.get(summary["kind"], ""))
+        kind_ar = {"test_fixture": tr(' (وهمية للاختبار)'), "illustrative": tr(' (توضيحية — غير معتمدة)')}
+        st.caption(tr('مجموعة القواعد الفعّالة: إصدار {ruleset}', ruleset=summary['ruleset']) + kind_ar.get(summary["kind"], ""))
     else:
-        st.caption("لم تُحمَّل مجموعة قواعد بعد.")
-    st.caption(f"البيئة: {cfg.env} · التوقيت: {cfg.display_tz}")
+        st.caption(tr('لم تُحمَّل مجموعة قواعد بعد.'))
+    st.caption(tr('البيئة: {env} · التوقيت: {display_tz}', env=cfg.env, display_tz=cfg.display_tz))
     if st.button(exit_label, key="side_exit", icon=":material/logout:", width="stretch"):
         _exit()
+    _lang_toggle("side")
 
 # الشريط العلوي: ظاهر على الجوال أيضًا (الشريط الجانبي يُطوى على الشاشات الصغيرة)
 with st.container(key="hc_topbar"):
     who, act = st.columns([3, 2], vertical_alignment="center")
     with who:
         st.markdown(
-            f'<div class="hc-top-who">{logo(30)}<div><div class="nm">{e(session.full_name)}</div>'
-            f'<div class="rl">{icon(ROLE_ICON[session.role], 14, "#0E6E74")}{e(ROLES[session.role])}'
-            + ('<span class="hc-trial-chip">تجربة · مساحة خاصة بك</span>' if session.is_trial else '')
+            f'<div class="hc-top-who">{logo(30)}<div><div class="nm">{e(tr(session.full_name))}</div>'
+            f'<div class="rl">{icon(ROLE_ICON[session.role], 14, "#0E6E74")}{e(tr(ROLES[session.role]))}'
+            + (tr('<span class="hc-trial-chip">تجربة · مساحة خاصة بك</span>') if session.is_trial else '')
             + '</div></div></div>', unsafe_allow_html=True)
     with act:
-        b1, b2 = st.columns(2)
+        b1, b2, b3 = st.columns([2, 2, 1.4])
         with b1:
             if session.is_trial:
-                with st.popover("تبديل الدور", icon=":material/swap_horiz:", width="stretch"):
-                    st.caption("تنتقل إلى دور آخر داخل مساحتك نفسها، فتبقى بياناتك كما هي.")
+                with st.popover(tr('تبديل الدور'), icon=":material/swap_horiz:", width="stretch"):
+                    st.caption(tr('تنتقل إلى دور آخر داخل مساحتك نفسها، فتبقى بياناتك كما هي.'))
                     for role in ROLES:
                         if role != session.role and role in cfg.trial_passwords:
-                            if st.button(ROLES[role], key=f"switch_{role}", width="stretch",
+                            if st.button(tr(ROLES[role]), key=f"switch_{role}", width="stretch",
                                          icon=":material/arrow_back:"):
                                 _switch(role)
             else:
-                if st.button("تبديل الحساب", key="top_switch", icon=":material/switch_account:", width="stretch",
-                             help="يسجّل خروجك ويعيدك إلى صفحة الدخول"):
+                if st.button(tr('تبديل الحساب'), key="top_switch", icon=":material/switch_account:", width="stretch",
+                             help=tr('يسجّل خروجك ويعيدك إلى صفحة الدخول')):
                     _exit()
         with b2:
             if st.button(exit_label, key="top_exit", icon=":material/logout:", width="stretch"):
                 _exit()
+        with b3:
+            _lang_toggle("top")
     if session.is_trial:
-        st.markdown('<div class="hc-top-note">تحديث الصفحة أو إغلاقها يبدأ تجربة جديدة؛ تنقّل من القائمة أدناه.</div>',
+        st.markdown(tr('<div class="hc-top-note">تحديث الصفحة أو إغلاقها يبدأ تجربة جديدة؛ تنقّل من القائمة أدناه.</div>'),
                     unsafe_allow_html=True)
 
 env_banner(cfg.env, summary["synthetic"], summary["kind"])
 
 # التنقل مباشرة تحت الشريط العلوي والتحذير، قبل دليل التجربة، حتى لا يدفعه الدليل إلى أسفل الشاشة على الجوال
 with st.container(key="hc_nav"):
-    page = st.radio("القسم", module.PAGES + insights.pages_for(session.role), key=f"nav_{session.role}",
-                    horizontal=True, label_visibility="collapsed")
+    # قيم الصفحات مفاتيح ثابتة (النص العربي الأصلي)، والعرض مترجم؛ فلا يتغير القسم المختار عند تبديل اللغة
+    page = st.radio(tr('القسم'), module.PAGES + insights.pages_for(session.role), key=f"nav_{session.role}",
+                    horizontal=True, label_visibility="collapsed", format_func=tr)
 
 if session.is_trial:
     seed = st.session_state.get("trial_seed") or {}
-    with st.expander("دليل التجربة: ماذا أجرّب بكل دور؟", icon=":material/map:",
+    with st.expander(tr('دليل التجربة: ماذا أجرّب بكل دور؟'), icon=":material/map:",
                      expanded=st.session_state.pop("show_guide", False)):
         if seed.get("patients"):
-            st.markdown("في مساحتك المرضى الاصطناعيون: " + "، ".join(f"`{m}`" for m in seed["patients"]))
+            st.markdown(tr('في مساحتك المرضى الاصطناعيون: ') + tr('، ').join(f"`{m}`" for m in seed["patients"]))
         for role_ar, tip in GUIDE:
-            st.markdown(f"- **{role_ar}:** {tip}")
+            st.markdown(f"- **{tr(role_ar)}:** {tr(tip)}")
         if seed.get("block_steps"):
-            st.markdown("**سيناريو المنع: لماذا لا يستطيع الممرض توثيق «أُعطيت»؟**")
-            st.markdown("\n".join(f"{i}. {t}" for i, t in enumerate(seed["block_steps"], 1)))
+            st.markdown(tr('**سيناريو المنع: لماذا لا يستطيع الممرض توثيق «أُعطيت»؟**'))
+            st.markdown("\n".join(f"{i}. {tr(t)}" for i, t in enumerate(seed["block_steps"], 1)))
         for prob in seed.get("problems", []):
-            st.warning("لم يكتمل جزء من السيناريوهات: " + prob, icon=":material/warning:")
+            st.warning(tr('لم يكتمل جزء من السيناريوهات: ') + tr(prob), icon=":material/warning:")
 
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"), icon=":material/check_circle:")

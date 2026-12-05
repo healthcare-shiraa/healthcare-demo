@@ -19,12 +19,13 @@ from . import scope
 from .freetext import screen
 from .locking import lock_row
 from .trial import SYNTHETIC_NAMES
+from hc.i18n import Msg, TrDict
 
-ALLERGY_STATUSES = {
+ALLERGY_STATUSES = TrDict({
     "not_recorded": "لم تُسجَّل بيانات الحساسية",
     "none_known": "لا توجد حساسية معروفة",
     "has_allergies": "توجد حساسية",
-}
+})
 WRITE_ROLES = frozenset({"registration"})
 READ_ROLES = ALL_ROLES
 NAME_MAX = 100
@@ -36,7 +37,7 @@ def _clean_name(full_name) -> str:
     if not name:
         raise ValidationFailed("الاسم الافتراضي مطلوب", details={"field": "full_name"})
     if len(name) > NAME_MAX:
-        raise ValidationFailed(f"الاسم أطول من {NAME_MAX} حرفًا", details={"field": "full_name"})
+        raise ValidationFailed(Msg('الاسم أطول من {NAME_MAX} حرفًا', NAME_MAX=NAME_MAX), details={"field": "full_name"})
     return name
 
 
@@ -163,7 +164,7 @@ def set_allergies(ctx: Ctx, session: Session, patient_id: int, *, expected_versi
         ids = _clean_allergies(conn, allergy_status, allergen_ids)
         reason = screen(" ".join((removal_reason or "").split()) or None, "removal_reason")
         if reason and len(reason) > REASON_MAX:
-            raise ValidationFailed(f"سبب الإزالة أطول من {REASON_MAX} حرفًا", details={"field": "removal_reason"})
+            raise ValidationFailed(Msg('سبب الإزالة أطول من {REASON_MAX} حرفًا', REASON_MAX=REASON_MAX), details={"field": "removal_reason"})
         old = set(before["allergen_ids"])
         new = set(ids)
         removed = sorted(old - new)

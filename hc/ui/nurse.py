@@ -13,16 +13,17 @@ from hc.labels import DOSE_STATUS, RX_STATUS
 from hc.timefmt import local_to_utc
 from hc.ui.common import UI, attempt, dose_chip, explain_button, flash_and_rerun, privacy_note, rx_detail, rx_summary
 from hc.ui.theme import alert_box, empty, kpis, page_header, patient_banner, section
+from hc.i18n import tr
 
 PAGES = ["جدول الإعطاء", "الوصفات السارية"]
 UPCOMING_HOURS = 12  # نطاق العرض فقط (ليس قيمة سريرية): ما يظهر من الجرعات القادمة في الجدول
 
 
 def _dose_table(ui: UI, rows: list[dict]) -> None:
-    st.dataframe([{"الموعد": ui.t(r["scheduled_at"]), "الحالة": DOSE_STATUS[r["status"]],
-                   "المريض": f"{r['mrn']} — {r['patient_name']}", "الدواء": r["medication"],
-                   "الجرعة المقررة": f"{r['planned_dose']} {r['unit']}", "رقم الجرعة": r["dose_number"],
-                   "الوصفة": r["prescription_id"]} for r in rows], hide_index=True, width="stretch")
+    st.dataframe([{tr('الموعد'): ui.t(r["scheduled_at"]), tr('الحالة'): DOSE_STATUS[r["status"]],
+                   tr('المريض'): f"{r['mrn']} — {r['patient_name']}", tr('الدواء'): r["medication"],
+                   tr('الجرعة المقررة'): f"{r['planned_dose']} {tr(r['unit'])}", tr('رقم الجرعة'): r["dose_number"],
+                   tr('الوصفة'): r["prescription_id"]} for r in rows], hide_index=True, width="stretch")
 
 
 def _document(ui: UI, dose: dict) -> None:
@@ -32,103 +33,100 @@ def _document(ui: UI, dose: dict) -> None:
         return
     patient_banner(d["patient"], d["patient"]["allergies"])
     rx_summary(ui, d)
-    st.markdown(f"**الجرعة {dose['dose_number']}** — موعدها {ui.t(dose['scheduled_at'])} — "
-                f"الكمية المقررة {dose['planned_dose']} {dose['unit']} &nbsp; {dose_chip(dose['status'])}",
+    st.markdown(tr('**الجرعة {dose_number}** — موعدها {scheduled_at} — الكمية المقررة {planned_dose} {unit} &nbsp; {dose_chip}', dose_number=dose['dose_number'], scheduled_at=ui.t(dose['scheduled_at']), planned_dose=dose['planned_dose'], unit=dose['unit'], dose_chip=dose_chip(dose['status'])),
                 unsafe_allow_html=True)
     if d["review"]:
-        st.caption(f"قرار الصيدلي: اعتماد — {d['review']['pharmacist_name']} ({ui.t(d['review']['created_at'])})"
-                   + (f" — {d['review']['note']}" if d["review"]["note"] else ""))
+        st.caption(tr('قرار الصيدلي: اعتماد — {pharmacist_name} ({created_at})', pharmacist_name=d['review']['pharmacist_name'], created_at=ui.t(d['review']['created_at']))
+                   + (f" — {tr(d['review']['note'])}" if d["review"]["note"] else ""))
     for b in ctxd["blocks"]:
-        alert_box("critical", "يُمنع توثيق الإعطاء الآن", b, "يمكن توثيق «لم تُعطَ» مع السبب.", ic="block")
+        alert_box("critical", tr('يُمنع توثيق الإعطاء الآن'), b, tr('يمكن توثيق «لم تُعطَ» مع السبب.'), ic="block")
     # شرح تنبيهات المنع الحرجة غير المسوّاة (على هذه الوصفة أو على وصفة أحدث تشير إليها)
     for a in ([x for x in d["alerts"] if x["severity"] == "critical" and x["state"] != "resolved"]
               + [x for x in d["incoming_alerts"] if x["severity"] == "critical" and not x["resolved"]]):
         explain_button(ui, a["id"], view_rx_id=dose["prescription_id"], key_prefix=f"ai_nu{dose['id']}")
     for wmsg in ctxd["warnings"]:
-        alert_box("warning", "تحذير (لا يمنع التوثيق، ويُحفظ معه)", wmsg)
+        alert_box("warning", tr('تحذير (لا يمنع التوثيق، ويُحفظ معه)'), wmsg)
 
-    section("التحقق والتوثيق", "shield")
-    outcome = st.radio("النتيجة", ["given", "not_given"], horizontal=True, key=f"oc_{dose['id']}",
-                       format_func={"given": "أُعطيت", "not_given": "لم تُعطَ"}.get)
+    section(tr('التحقق والتوثيق'), "shield")
+    outcome = st.radio(tr('النتيجة'), ["given", "not_given"], horizontal=True, key=f"oc_{dose['id']}",
+                       format_func={"given": tr('أُعطيت'), "not_given": tr('لم تُعطَ')}.get)
     tz = ZoneInfo(ui.cfg.display_tz)
     with st.form(f"doc_{dose['id']}"):
         c1, c2 = st.columns([1, 2])
-        mrn = c1.text_input("رقم المريض كما على سوار التعريف", placeholder="HC-0000")
+        mrn = c1.text_input(tr('رقم المريض كما على سوار التعريف'), placeholder="HC-0000")
         with c2:
-            vm = st.checkbox(f"تحققتُ من الدواء: {d['medication']['name']} — {dose['planned_dose']} {dose['unit']}")
-            vp = st.checkbox("تحققتُ من قرار الصيدلي (معتمدة)")
+            vm = st.checkbox(tr('تحققتُ من الدواء: {name} — {planned_dose} {unit}', name=d['medication']['name'], planned_dose=dose['planned_dose'], unit=dose['unit']))
+            vp = st.checkbox(tr('تحققتُ من قرار الصيدلي (معتمدة)'))
         kw: dict = {}
         if outcome == "given":
             c3, c4, c5 = st.columns(3)
-            actual = c3.text_input(f"الجرعة الفعلية المعطاة ({dose['unit']})")
+            actual = c3.text_input(tr('الجرعة الفعلية المعطاة ({unit})', unit=dose['unit']))
             now_local = datetime.now(tz).replace(second=0, microsecond=0)
-            ad = c4.date_input("تاريخ الإعطاء الفعلي", value=now_local.date())
-            at = c5.time_input("وقت الإعطاء الفعلي", value=now_local.time(), step=timedelta(minutes=1))
-            st.caption("وقت الإعطاء يُدخله الممرض ويُحفظ كما أُدخل؛ وقت التوثيق يضعه الخادم تلقائيًا. "
-                       "إذا اختلفت الجرعة الفعلية عن المقررة لا تُسجَّل «أُعطيت».")
+            ad = c4.date_input(tr('تاريخ الإعطاء الفعلي'), value=now_local.date())
+            at = c5.time_input(tr('وقت الإعطاء الفعلي'), value=now_local.time(), step=timedelta(minutes=1))
+            st.caption(tr('وقت الإعطاء يُدخله الممرض ويُحفظ كما أُدخل؛ وقت التوثيق يضعه الخادم تلقائيًا. إذا اختلفت الجرعة الفعلية عن المقررة لا تُسجَّل «أُعطيت».'))
             kw = dict(actual_dose=actual, administered_at=local_to_utc(ad, at, ui.cfg.display_tz))
         else:
             ok, reasons = attempt(REF.list_not_given_reasons, ui.ctx, ui.session)
             rmap = {r["id"]: r for r in reasons or []}
-            rid = st.selectbox("سبب عدم الإعطاء", list(rmap), format_func=lambda i: rmap[i]["label"])
-            rtext = st.text_input("توضيح السبب (إلزامي لبعض الأسباب)")
-            ref = st.checkbox("إحالة الحالة للطبيب الواصف")
-            rnote = st.text_input("ملاحظة الإحالة (اختيارية)")
+            rid = st.selectbox(tr('سبب عدم الإعطاء'), list(rmap), format_func=lambda i: tr(rmap[i]["label"]))
+            rtext = st.text_input(tr('توضيح السبب (إلزامي لبعض الأسباب)'))
+            ref = st.checkbox(tr('إحالة الحالة للطبيب الواصف'))
+            rnote = st.text_input(tr('ملاحظة الإحالة (اختيارية)'))
             kw = dict(not_given_reason_id=rid, reason_text=rtext, create_referral=ref, referral_note=rnote)
-        late = st.text_input("سبب التأخير (إلزامي إذا كان التوثيق بعد نهاية النافذة الزمنية)")
+        late = st.text_input(tr('سبب التأخير (إلزامي إذا كان التوثيق بعد نهاية النافذة الزمنية)'))
         privacy_note()
-        if st.form_submit_button("توثيق", type="primary", icon=":material/assignment_turned_in:"):
+        if st.form_submit_button(tr('توثيق'), type="primary", icon=":material/assignment_turned_in:"):
             ok, res = attempt(AD.record_administration, ui.ctx, ui.session, dose["id"], verified_mrn=mrn,
                               verified_medication=vm, verified_pharmacist_decision=vp, outcome=outcome,
                               late_reason=late, **kw)
             if ok:
-                msg = "وُثّقت الجرعة: " + ("أُعطيت" if outcome == "given" else "لم تُعطَ")
+                msg = tr('وُثّقت الجرعة: ') + (tr('أُعطيت') if outcome == "given" else tr('لم تُعطَ'))
                 if res["late_documentation"]:
-                    msg += " (توثيق متأخر)"
+                    msg += tr(' (توثيق متأخر)')
                 if res["referral_id"]:
-                    msg += " — وأُحيلت للطبيب"
+                    msg += tr(' — وأُحيلت للطبيب')
                 flash_and_rerun(msg)
 
 
 def render(ui: UI, page: str) -> None:
-    if page == "جدول الإعطاء":
-        page_header("جدول الإعطاء", "الجرعات المستحقة والفائتة والقادمة للوصفات المعتمدة")
+    if page == 'جدول الإعطاء':
+        page_header(tr('جدول الإعطاء'), tr('الجرعات المستحقة والفائتة والقادمة للوصفات المعتمدة'))
         ok, rows = attempt(AD.dose_worklist, ui.ctx, ui.session, include_upcoming_hours=UPCOMING_HOURS)
         rows = rows or []
         due = [r for r in rows if r["status"] == "due"]
         missed = [r for r in rows if r["status"] == "missed"]
         upcoming = [r for r in rows if r["status"] == "upcoming"]
         unknown = [r for r in rows if r["status"] == "unknown"]
-        kpis([("مستحقة الآن", len(due), "brand"), ("فائتة غير موثقة", len(missed), "critical"),
-              (f"قادمة خلال {UPCOMING_HOURS} ساعة", len(upcoming), "neutral")])
+        kpis([(tr('مستحقة الآن'), len(due), "brand"), (tr('فائتة غير موثقة'), len(missed), "critical"),
+              (tr('قادمة خلال {UPCOMING_HOURS} ساعة', UPCOMING_HOURS=UPCOMING_HOURS), len(upcoming), "neutral")])
         if unknown:
-            alert_box("warning", "إعداد النافذة الزمنية غير معتمد بعد",
-                      "لا يمكن حساب استحقاق الجرعات ولا توثيقها حتى يُضبط الإعداد.")
+            alert_box("warning", tr('إعداد النافذة الزمنية غير معتمد بعد'),
+                      tr('لا يمكن حساب استحقاق الجرعات ولا توثيقها حتى يُضبط الإعداد.'))
         if not rows:
-            empty("لا توجد جرعات للعرض.")
+            empty(tr('لا توجد جرعات للعرض.'))
             return
-        for title, group in (("مستحقة الآن", due), ("فائتة غير موثقة", missed), ("قادمة", upcoming)):
+        for title, group in ((tr('مستحقة الآن'), due), (tr('فائتة غير موثقة'), missed), (tr('قادمة'), upcoming)):
             if group:
                 section(title, "clock")
                 _dose_table(ui, group)
         selectable = due + missed + upcoming
         if not selectable:
             return
-        lab = {r["id"]: f"{DOSE_STATUS[r['status']]} · {ui.t(r['scheduled_at'])} · {r['mrn']} — "
-                        f"{r['patient_name']} · {r['medication']} (جرعة {r['dose_number']})" for r in selectable}
-        did = st.selectbox("اختر الجرعة للتحقق والتوثيق", list(lab), format_func=lab.get, key="nu_dose")
+        lab = {r["id"]: tr('{v} · {scheduled_at} · {mrn} — {patient_name} · {medication} (جرعة {dose_number})', v=DOSE_STATUS[r['status']], scheduled_at=ui.t(r['scheduled_at']), mrn=r['mrn'], patient_name=r['patient_name'], medication=r['medication'], dose_number=r['dose_number']) for r in selectable}
+        did = st.selectbox(tr('اختر الجرعة للتحقق والتوثيق'), list(lab), format_func=lab.get, key="nu_dose")
         _document(ui, next(r for r in selectable if r["id"] == did))
         return
 
-    page_header("الوصفات السارية", "الوصفات المعتمدة والموقوفة وسجل جرعاتها")
+    page_header(tr('الوصفات السارية'), tr('الوصفات المعتمدة والموقوفة وسجل جرعاتها'))
     ok, rows = attempt(RX.list_prescriptions, ui.ctx, ui.session)
     rows = [r for r in rows or [] if r["status"] in ("approved", "stopped")]
     if not rows:
-        empty("لا توجد وصفات معتمدة.")
+        empty(tr('لا توجد وصفات معتمدة.'))
         return
-    st.dataframe([{"رقم": r["id"], "المريض": f"{r['mrn']} — {r['patient_name']}", "الدواء": r["medication"],
-                   "الحالة": RX_STATUS[r["display_status"]], "بداية": ui.t(r["start_at"]), "نهاية": ui.t(r["end_at"])}
+    st.dataframe([{tr('رقم'): r["id"], tr('المريض'): f"{r['mrn']} — {r['patient_name']}", tr('الدواء'): r["medication"],
+                   tr('الحالة'): RX_STATUS[r["display_status"]], tr('بداية'): ui.t(r["start_at"]), tr('نهاية'): ui.t(r["end_at"])}
                   for r in rows], hide_index=True, width="stretch")
     lab = {r["id"]: f"#{r['id']} · {r['medication']} · {r['mrn']} — {r['patient_name']}" for r in rows}
-    rid = st.selectbox("عرض الوصفة", list(lab), format_func=lab.get, key="nu_rx")
+    rid = st.selectbox(tr('عرض الوصفة'), list(lab), format_func=lab.get, key="nu_rx")
     rx_detail(ui, rid)

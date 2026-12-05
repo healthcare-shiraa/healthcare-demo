@@ -24,6 +24,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, Operation
 from .db import db_now, read_db_env, write_tx
 from .errors import Busy, Conflict, DomainError, OperationFailed
 from .oplog import oplog_event
+from hc.i18n import Msg
 
 GENESIS_HASH = "0" * 64
 PG_AUDIT_CHAIN_LOCK = 727001  # قفل استشاري يرتب كتابة أسطر السلسلة في PostgreSQL
@@ -217,12 +218,12 @@ def verify_chain(engine: Engine, key: bytes) -> VerifyReport:
     for r in rows:
         r = dict(r)
         if r["seq"] != expected_seq:
-            problems.append(f"فجوة في الترقيم: متوقع {expected_seq} ووُجد {r['seq']}")
+            problems.append(Msg('فجوة في الترقيم: متوقع {expected_seq} ووُجد {seq}', expected_seq=expected_seq, seq=r['seq']))
             expected_seq = r["seq"]
         if r["prev_hash"] != expected_prev:
-            problems.append(f"السطر {r['seq']}: بصمة السطر السابق لا تطابق")
+            problems.append(Msg('السطر {seq}: بصمة السطر السابق لا تطابق', seq=r['seq']))
         if compute_hash(key, r) != r["entry_hash"]:
-            problems.append(f"السطر {r['seq']}: البصمة لا تطابق المحتوى")
+            problems.append(Msg('السطر {seq}: البصمة لا تطابق المحتوى', seq=r['seq']))
         expected_prev = r["entry_hash"]
         expected_seq += 1
     last_seq = rows[-1]["seq"] if rows else 0
@@ -272,8 +273,7 @@ def export_anchor(engine: Engine, audit_key: bytes, anchor_key: bytes, *, export
                                 + "\n- ".join(report.problems))
         justification = (justification or "").strip()
         if len(justification) < MIN_OVERRIDE_JUSTIFICATION:
-            raise AnchorRefused(f"التجاوز الاستثنائي يتطلب مبررًا مكتوبًا لا يقل عن "
-                                f"{MIN_OVERRIDE_JUSTIFICATION} حرفًا")
+            raise AnchorRefused(Msg('التجاوز الاستثنائي يتطلب مبررًا مكتوبًا لا يقل عن {MIN_OVERRIDE_JUSTIFICATION} حرفًا', MIN_OVERRIDE_JUSTIFICATION=MIN_OVERRIDE_JUSTIFICATION))
         override = {"operator": operator, "justification": justification,
                     "problems_at_export": report.problems}
     anchor = make_anchor(report, env, exported_at, anchor_key, override)
@@ -291,27 +291,25 @@ def check_anchor(engine: Engine, audit_key: bytes, anchor: dict, anchor_key: byt
     problems: list[str] = []
     missing = [k for k in ANCHOR_FIELDS if k not in anchor]
     if missing:
-        return [f"ملف البصمة المرجعية ناقص الحقول: {', '.join(missing)}"]
+        return [Msg('ملف البصمة المرجعية ناقص الحقول: {join}', join=', '.join(missing))]
     body = {k: anchor[k] for k in ANCHOR_FIELDS}
     sig = hmac.new(anchor_key, canonical(body).encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, anchor.get("signature", "")):
         return ["توقيع البصمة المرجعية غير صحيح (الملف معدّل أو المفتاح خاطئ)"]
     db_env = read_db_env(engine)
     if db_env != anchor["env"]:
-        return [f"البصمة المرجعية تخص بيئة '{anchor['env']}' لكن القاعدة المفحوصة تخص بيئة '{db_env}'؛ رُفض الفحص"]
+        return [Msg("البصمة المرجعية تخص بيئة '{env}' لكن القاعدة المفحوصة تخص بيئة '{db_env}'؛ رُفض الفحص", env=anchor['env'], db_env=db_env)]
     if not anchor["chain_ok"]:
-        problems.append("تحذير: هذه البصمة صُدّرت فوق سلسلة غير سليمة بتجاوز استثنائي "
-                        f"(المنفّذ: {anchor['override']['operator']})؛ لا تصلح مرجعًا نظيفًا")
+        problems.append(Msg('تحذير: هذه البصمة صُدّرت فوق سلسلة غير سليمة بتجاوز استثنائي (المنفّذ: {operator})؛ لا تصلح مرجعًا نظيفًا', operator=anchor['override']['operator']))
     report = verify_chain(engine, audit_key)
     problems.extend(report.problems)
     with engine.connect() as conn:
         h = conn.execute(text("SELECT entry_hash FROM audit_log WHERE seq = :s"),
                          {"s": anchor["last_seq"]}).scalar_one_or_none()
     if h is None:
-        problems.append(f"السطر {anchor['last_seq']} المسجل في البصمة المرجعية غير موجود "
-                        f"(حذف من نهاية السجل أو استبدال بنسخة أقدم)")
+        problems.append(Msg('السطر {last_seq} المسجل في البصمة المرجعية غير موجود (حذف من نهاية السجل أو استبدال بنسخة أقدم)', last_seq=anchor['last_seq']))
     elif h != anchor["last_hash"]:
-        problems.append(f"بصمة السطر {anchor['last_seq']} تغيّرت منذ تصدير البصمة المرجعية")
+        problems.append(Msg('بصمة السطر {last_seq} تغيّرت منذ تصدير البصمة المرجعية', last_seq=anchor['last_seq']))
     if report.count < anchor["count"]:
-        problems.append(f"عدد الأسطر الحالي {report.count} أقل من {anchor['count']} وقت التصدير")
+        problems.append(Msg('عدد الأسطر الحالي {count} أقل من {count2} وقت التصدير', count=report.count, count2=anchor['count']))
     return problems

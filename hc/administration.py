@@ -30,6 +30,7 @@ from .labels import SEVERITY
 from .locking import lock_row
 from .reference import dose_text, get_policies, parse_dose, require_policies
 from .timefmt import UTC, fmt_utc, parse_utc
+from hc.i18n import Join, Msg
 
 NURSE = frozenset({"nurse"})
 TEXT_MAX = 500
@@ -43,7 +44,7 @@ class Blocked(DomainError):
 def _clean(v, field: str = "text") -> str | None:
     t = " ".join((v or "").split())
     if t and len(t) > TEXT_MAX:
-        raise ValidationFailed(f"النص أطول من {TEXT_MAX} حرفًا")
+        raise ValidationFailed(Msg('النص أطول من {TEXT_MAX} حرفًا', TEXT_MAX=TEXT_MAX))
     return screen(t or None, field)
 
 
@@ -55,7 +56,7 @@ def safety_check(conn, rx: dict) -> tuple[list[str], list[str]]:
             "SELECT a.id, rv.code, rv.resolution_policy FROM alerts a JOIN rule_versions rv ON rv.id = a.rule_version_id"
             " WHERE a.prescription_id = :x AND a.severity = 'critical'"
             " AND NOT EXISTS (SELECT 1 FROM alert_resolutions r WHERE r.alert_id = a.id)"), {"x": rx["id"]}).mappings():
-        blocks.append(f"تنبيه حرج غير محلول على هذه الوصفة ({a['code']})")
+        blocks.append(Msg('تنبيه حرج غير محلول على هذه الوصفة ({code})', code=a['code']))
     # 2) تنبيهات على وصفات أحدث تشير إلى هذه الوصفة — حسب سياسة القاعدة للوصفة القائمة
     for a in conn.execute(text(
             "SELECT a.id, a.prescription_id, rv.code, rv.existing_rx_policy, m.name AS med FROM alerts a"
@@ -64,8 +65,7 @@ def safety_check(conn, rx: dict) -> tuple[list[str], list[str]]:
             " WHERE a.related_prescription_id = :x AND a.severity = 'critical'"
             " AND o.status IN ('awaiting_pharmacist','approved')"
             " AND NOT EXISTS (SELECT 1 FROM alert_resolutions r WHERE r.alert_id = a.id)"), {"x": rx["id"]}).mappings():
-        msg = (f"تنبيه حرج غير محلول ({a['code']}) على الوصفة رقم {a['prescription_id']} ({a['med']}) "
-               f"يشير إلى هذه الوصفة")
+        msg = (Msg('تنبيه حرج غير محلول ({code}) على الوصفة رقم {prescription_id} ({med}) يشير إلى هذه الوصفة', code=a['code'], prescription_id=a['prescription_id'], med=a['med']))
         (blocks if a["existing_rx_policy"] == "block_until_resolved" else warns).append(msg)
     # 3) إعادة الفحص بمجموعة القواعد المثبتة على الوصفة، على بيانات المريض الحالية
     cands = R.candidates(conn, ruleset_id=rx["ruleset_version_id"], patient_id=rx["patient_id"],
@@ -74,7 +74,7 @@ def safety_check(conn, rx: dict) -> tuple[list[str], list[str]]:
     existing = R.existing_alert_keys(conn, rx["id"])
     for c in cands:
         if c.key not in existing:
-            msg = f"{SEVERITY[c.severity]}: {c.code} — {c.detail} (غير موثّق؛ يلزم تواصل مع الطبيب الواصف)"
+            msg = Msg('{v}: {code} — {detail} (غير موثّق؛ يلزم تواصل مع الطبيب الواصف)', v=SEVERITY[c.severity], code=c.code, detail=c.detail)
             (blocks if c.severity == "critical" else warns).append(msg)
     return blocks, warns
 
@@ -96,7 +96,7 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
             "SELECT ad.documented_at, u.full_name FROM administrations ad JOIN users u ON u.id = ad.nurse_id"
             " WHERE ad.scheduled_dose_id = :d"), {"d": dose_id}).mappings().first()
         if prior:
-            raise Conflict(f"وُثّقت هذه الجرعة مسبقًا بواسطة {prior['full_name']}.", code="already_documented",
+            raise Conflict(Msg('وُثّقت هذه الجرعة مسبقًا بواسطة {full_name}.', full_name=prior['full_name']), code="already_documented",
                            entity_type="dose", entity_id=str(dose_id), details={"documented_at": prior["documented_at"]})
         rx = dict(conn.execute(text("SELECT * FROM prescriptions WHERE id = :x"),
                                {"x": dose["prescription_id"]}).mappings().one())
@@ -134,9 +134,9 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
             undocumented = [p["dose_number"] for p in prev
                             if not (stop and parse_utc(p["scheduled_at"]) > parse_utc(stop))]
             if undocumented:
-                msg = "جرعات سابقة غير موثقة: " + "، ".join(str(n) for n in undocumented)
+                msg = Msg("جرعات سابقة غير موثقة: {doses}", doses=Join(str(n) for n in undocumented))
                 if pol["missed_dose_sequence_policy"] == "strict":
-                    raise ValidationFailed(msg + ". السياسة المعتمدة تمنع توثيق الجرعة التالية قبل توثيقها.",
+                    raise ValidationFailed(Msg("{msg}. السياسة المعتمدة تمنع توثيق الجرعة التالية قبل توثيقها.", msg=msg),
                                            code="previous_dose_undocumented", entity_type="dose",
                                            entity_id=str(dose_id), details={"undocumented": undocumented})
                 warnings.append(msg)
@@ -145,7 +145,7 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
         if outcome == "given":
             blocks, warns = safety_check(conn, rx)
             if blocks:
-                raise Blocked("يُمنع توثيق الإعطاء: " + " | ".join(blocks), entity_type="dose",
+                raise Blocked(Msg("يُمنع توثيق الإعطاء: {blocks}", blocks=Join(blocks, " | ")), entity_type="dose",
                               entity_id=str(dose_id), details={"blocks": blocks})
             warnings.extend(warns)
             actual = parse_dose(actual_dose)
@@ -192,7 +192,7 @@ def record_administration(ctx: Ctx, session: Session, dose_id: int, *, verified_
                                        code="late_reason_required", details={"field": "late_reason"})
             mx = pol["late_documentation_max_hours"]
             if mx != "none" and parse_utc(documented) > sched + window + timedelta(hours=int(mx)):
-                raise ValidationFailed(f"تجاوز المهلة المعتمدة للتوثيق المتأخر ({mx} ساعة).",
+                raise ValidationFailed(Msg('تجاوز المهلة المعتمدة للتوثيق المتأخر ({mx} ساعة).', mx=mx),
                                        code="late_limit_exceeded", entity_type="dose", entity_id=str(dose_id))
         ref_id = None
         if create_referral:

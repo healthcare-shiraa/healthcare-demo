@@ -22,13 +22,15 @@ from .db import db_now
 from .errors import AuthenticationFailed, Busy, PermissionDenied, ValidationFailed
 from .trial import (LOGIN_MAX_FAILURES, LOGIN_WINDOW_MINUTES, SPACE_TTL_HOURS, SWITCH_ACTION, SPACES_PER_DAY, SPACES_PER_MINUTE,
                     TRIAL_LOGINS_PER_MINUTE, TRIAL_SWITCHES_PER_SPACE_PER_MINUTE, TRIAL_USERNAMES, is_trial_user, shift, token_hash, validate_space)
+from hc.i18n import Msg
+from hc.i18n import TrDict
 
-ROLES = {
+ROLES = TrDict({
     "registration": "موظف التسجيل",
     "doctor": "الطبيب",
     "pharmacist": "الصيدلي السريري",
     "nurse": "الممرض",
-}
+})
 ALL_ROLES = frozenset(ROLES)
 
 MIN_PASSWORD_LEN = 12
@@ -55,7 +57,7 @@ class Session:
 
 def validate_password(password: str) -> None:
     if len(password) < MIN_PASSWORD_LEN:
-        raise ValidationFailed(f"كلمة السر يجب ألا تقل عن {MIN_PASSWORD_LEN} حرفًا")
+        raise ValidationFailed(Msg('كلمة السر يجب ألا تقل عن {MIN_PASSWORD_LEN} حرفًا', MIN_PASSWORD_LEN=MIN_PASSWORD_LEN))
     if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValidationFailed("كلمة السر أطول من الحد المسموح")
 
@@ -101,7 +103,7 @@ def login(ctx: Ctx, username: str, password: str) -> Session:
             failures = recent_login_failures(conn, username)
         if failures >= LOGIN_MAX_FAILURES:
             err = AuthenticationFailed(
-                f"محاولات دخول فاشلة كثيرة لهذا الحساب. انتظر {LOGIN_WINDOW_MINUTES} دقيقة ثم أعد المحاولة.",
+                Msg('محاولات دخول فاشلة كثيرة لهذا الحساب. انتظر {LOGIN_WINDOW_MINUTES} دقيقة ثم أعد المحاولة.', LOGIN_WINDOW_MINUTES=LOGIN_WINDOW_MINUTES),
                 code="too_many_attempts", details={"recent_failures": failures})
             record_rejection(ctx, actor, "auth.login_locked", err)
             raise err
