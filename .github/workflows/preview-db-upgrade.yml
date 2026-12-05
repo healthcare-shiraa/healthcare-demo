@@ -1,0 +1,204 @@
+# تحديث مخطط قاعدة healthcare-preview في Neon (فرع المعاينة فقط).
+#
+# يعمل فقط عند الدفع إلى الفرع ops/preview-db-upgrade. لا يستخدم أسرار demo أو الإنتاج إطلاقًا:
+# كل الأسرار في بيئة GitHub مستقلة «healthcare-preview» وبأسماء خاصة (PREVIEW_* و NEON_API_KEY)،
+# والوظائف التي تقرؤها لا تعمل إلا في تلك البيئة.
+#
+# الترتيب، وكل مرحلة شرط لما بعدها:
+#   1. الاختبارات + تجربة التحديث كاملة على PostgreSQL مؤقت (بلا أسرار)
+#   2. فحص الهدف (فرع Neon اسمه healthcare-preview وليس الفرع الافتراضي) والاتصال والصلاحيات وسلامة HMAC (قراءة فقط)
+#   3. نسخة احتياطية: فرع Neon جديد من healthcare-preview
+#   4. موافقة يدوية في بيئة «healthcare-preview-approval» (Required reviewers)
+#   5. إعادة الفحص (لا تغيير منذ 2 و3) ← scripts/init_db.py ← التحقق بعد التحديث
+#
+# السجل علني (المستودع عام): الأدوات لا تطبع أي عنوان أو مضيف أو مفتاح، وتخفي أجزاء العناوين بـ add-mask.
+name: preview-db-upgrade
+
+on:
+  push:
+    branches: [ops/preview-db-upgrade]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-db-upgrade
+  cancel-in-progress: false
+
+env:
+  EXPECTED_NEON_BRANCH: healthcare-preview
+  EXPECTED_AUDIT_COUNT: "92"
+  EXPECTED_PATIENTS: "4"
+  SECRETS_ENVIRONMENT: healthcare-preview
+  APPROVAL_ENVIRONMENT: healthcare-preview-approval
+
+jobs:
+  tests:
+    name: "1. الاختبارات وتجربة التحديث (بلا أسرار)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-local-only-not-a-secret
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      HC_PG_TEST_SUPERUSER_URL: postgresql://postgres:ci-local-only-not-a-secret@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: مخطط النسخة السابقة (main) للتجربة
+        run: git fetch --depth 1 origin main:refs/remotes/origin/main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      # test_IS12 يفترض أن git HEAD هو المخطط القديم، وهذا لا يصح على فرع يحوي المخطط الجديد؛
+      # التجربة التالية تغطي الترقية نفسها من مخطط main الفعلي.
+      - name: الاختبارات (SQLite و PostgreSQL)
+        run: >-
+          python -m pytest -q -p no:cacheprovider
+          --deselect "tests/test_isolation.py::test_IS12_upgrade_from_deployed_schema_keeps_data"
+      - name: تجربة التحديث كاملة على PostgreSQL مؤقت
+        run: python ops/preview_db/rehearsal.py --superuser-url "$HC_PG_TEST_SUPERUSER_URL" --old-ref origin/main
+
+  preflight:
+    name: "2. فحص الهدف والاتصال والصلاحيات وسلامة HMAC (قراءة فقط)"
+    needs: tests
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      state: ${{ steps.pre.outputs.state }}
+      neon_branch_id: ${{ steps.pre.outputs.neon_branch_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: الموافقة اليدوية مفعّلة فعلًا
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
+      - name: الفحوص الإلزامية
+        id: pre
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/preflight.py --mode initial
+
+  backup:
+    name: "3. النسخة الاحتياطية في Neon"
+    needs: preflight
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 15
+    outputs:
+      backup_branch_id: ${{ steps.bk.outputs.backup_branch_id }}
+      backup_branch_name: ${{ steps.bk.outputs.backup_branch_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: إنشاء فرع النسخة الاحتياطية
+        id: bk
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          PREVIEW_BRANCH_ID: ${{ needs.preflight.outputs.neon_branch_id }}
+        run: python ops/preview_db/backup.py create
+
+  approval:
+    name: "4. موافقتك على تشغيل init_db.py"
+    needs: [preflight, backup]
+    runs-on: ubuntu-latest
+    environment: healthcare-preview-approval
+    timeout-minutes: 5
+    steps:
+      - name: ملخص ما وُفق عليه
+        env:
+          STATE: ${{ needs.preflight.outputs.state }}
+          BACKUP: ${{ needs.backup.outputs.backup_branch_name }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          s = json.loads(os.environ["STATE"])
+          print("## الموافقة\n")
+          print(f"- النسخة الاحتياطية: `{os.environ['BACKUP']}`")
+          print(f"- سجل التدقيق: {s['audit_count']} سطرًا، آخر بصمة `{s['last_hash']}`")
+          print(f"- حساب التطبيق: `{s['app_role']}`")
+          print(f"- ما سيُضاف: {', '.join(s['missing'])}")
+          EOF
+          cat "$GITHUB_STEP_SUMMARY"
+
+  upgrade:
+    name: "5. التحديث ثم التحقق"
+    needs: [preflight, backup, approval]
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: إعادة الفحص (لا تغيير منذ الفحص والنسخة الاحتياطية)
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          EXPECTED_STATE: ${{ needs.preflight.outputs.state }}
+        run: python ops/preview_db/preflight.py --mode recheck
+      - name: النسخة الاحتياطية ما زالت موجودة
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          PREVIEW_BRANCH_ID: ${{ needs.preflight.outputs.neon_branch_id }}
+          BACKUP_BRANCH_ID: ${{ needs.backup.outputs.backup_branch_id }}
+        run: python ops/preview_db/backup.py verify
+      - name: init_db.py
+        env:
+          HC_ENV: demo
+          HC_DISPLAY_TZ: Asia/Aden
+          HC_DEMO_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          HC_DEMO_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          HC_DEMO_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          STATE: ${{ needs.preflight.outputs.state }}
+        run: |
+          set -euo pipefail
+          APP_ROLE=$(python3 -c 'import json,os; print(json.loads(os.environ["STATE"])["app_role"])')
+          if ! printf '%s' "$APP_ROLE" | grep -Eq '^[a-z_][a-z0-9_]{0,62}$' || [ "$APP_ROLE" = "neondb_owner" ]; then
+            echo "::error::اسم حساب التطبيق غير صالح"; exit 1
+          fi
+          python scripts/init_db.py --app-role "$APP_ROLE"
+      - name: التحقق بعد التحديث
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          EXPECTED_STATE: ${{ needs.preflight.outputs.state }}
+        run: python ops/preview_db/postcheck.py
