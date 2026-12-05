@@ -115,6 +115,9 @@ jobs:
   backup:
     name: "3. النسخة الاحتياطية في Neon"
     needs: preflight
+    # تشغيل للتشخيص فقط: commit رسالته تحوي [diagnose-only] لا يتجاوز المرحلة 2 أبدًا
+    # (لا نسخة احتياطية، فلا موافقة ولا ترقية، لأن ما بعدها يعتمد عليها)
+    if: ${{ !contains(github.event.head_commit.message, '[diagnose-only]') }}
     runs-on: ubuntu-latest
     environment: healthcare-preview
     timeout-minutes: 15
