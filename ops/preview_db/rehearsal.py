@@ -40,7 +40,9 @@ def url_for(sup_url: str, user: str, pw: str, db: str) -> str:
     return u.render_as_string(hide_password=False)
 
 
-def build_old_db(sup_url: str, db: str, old_sql: str, key: str) -> tuple[str, str]:
+def build_old_db(sup_url: str, db: str, old_sql: str, key: str, later_key: str | None = None,
+                 switch_after: int = 10) -> tuple[str, str]:
+    """later_key: يحاكي سلسلة بمفتاحين (السكربتات ثم التطبيق بمفتاح آخر) كما في قاعدة المصدر."""
     sup = create_engine(normalize_url(sup_url), isolation_level="AUTOCOMMIT")
     with sup.connect() as c:
         for role, pw in (("neondb_owner", OWNER_PW), ("hc_app", APP_PW)):
@@ -67,14 +69,18 @@ def build_old_db(sup_url: str, db: str, old_sql: str, key: str) -> tuple[str, st
         c.execute(text("UPDATE counters SET value=:n WHERE name='patient_mrn'"), {"n": N_PATIENTS})
     with write_tx(eng) as c:
         for i in range(N_AUDIT):
-            append(c, key.encode(), actor=Actor("script", operator="rehearsal"), action="rehearsal.seed",
+            second = later_key is not None and i >= switch_after
+            append(c, (later_key if second else key).encode(),
+                   actor=Actor("user", user_id=1, username="user1", role="registration") if second
+                   else Actor("script", operator="rehearsal"), action="rehearsal.seed",
                    outcome="success", entity_type="patient", entity_id=str(i % N_PATIENTS + 1), details={"i": i})
     grant_app_role(eng, "hc_app", OLD_GRANTS)
     eng.dispose()
     return admin_url, app_url
 
 
-def run(script: list[str], env: dict, expect_ok: bool, label: str, must_contain: str | None = None) -> str:
+def run(script: list[str], env: dict, expect_ok: bool, label: str, must_contain: str | None = None,
+        extra_secrets: tuple = ()) -> str:
     out_file = tempfile.NamedTemporaryFile(delete=False, suffix=".out").name
     full = {**{k: v for k, v in os.environ.items() if not k.startswith(("PREVIEW_", "HC_", "NEON_"))},
             "REHEARSAL": "1", "GITHUB_OUTPUT": out_file, "EXPECTED_AUDIT_COUNT": str(N_AUDIT),
@@ -85,7 +91,7 @@ def run(script: list[str], env: dict, expect_ok: bool, label: str, must_contain:
     out = "\n".join(l for l in (p.stdout + p.stderr).splitlines() if not l.startswith("::add-mask::"))
     ok = (p.returncode == 0) == expect_ok and (must_contain is None or must_contain in out)
     print(f"{'PASS' if ok else 'FAIL'}  {label}  (exit={p.returncode}, المتوقع {'نجاح' if expect_ok else 'توقف'})")
-    for secret in (OWNER_PW, APP_PW, env.get("PREVIEW_AUDIT_HMAC_KEY", "@@none@@")):
+    for secret in (OWNER_PW, APP_PW, env.get("PREVIEW_AUDIT_HMAC_KEY", "@@none@@"), *extra_secrets):
         if secret in out:
             ok = False
             print(f"FAIL  {label}: ظهر سر في المخرجات")
@@ -157,6 +163,26 @@ def main() -> int:
     run([str(HERE / "postcheck.py")], {**env, "EXPECTED_STATE": s0}, True, "التحقق بعد إعادة التشغيل ينجح")
     run(["scripts/verify_audit.py", "verify"], hc_env, True, "verify_audit.py: ok", '"ok": true')
     run(pre + ["--mode", "initial"], env, False, "بعد التحديث لا يوجد ما يُحدَّث", "القاعدة محدّثة مسبقًا")
+
+    # ----- تشخيص HMAC على سلسلة بمفتاحين (يحاكي قاعدة المصدر): قراءة فقط ولا يغيّر الشرط الإلزامي
+    key_a, key_b = secrets.token_hex(32), secrets.token_hex(32)
+    admin_url, app_url = build_old_db(a.superuser_url, "rehearsal_preview", old_sql, key_a, later_key=key_b)
+    menv = {"PREVIEW_ADMIN_DATABASE_URL": admin_url, "PREVIEW_APP_DATABASE_URL": app_url,
+            "PREVIEW_AUDIT_HMAC_KEY": f'"{key_b}"\r\n'}   # كما لو نُسخ من سطر TOML مع علامتي التنصيص ونهاية سطر
+    hide = (key_a, key_b, f'"{key_b}"')
+    diag = [str(HERE / "hmac_diag.py")]
+    run(diag, menv, True, "التشخيص: الشكل يكشف علامتي التنصيص و CR", "يبدأ وينتهي بعلامة تنصيص مزدوجة: نعم",
+        extra_secrets=hide)
+    run(diag, menv, True, "التشخيص: المفتاح كما هو لا يطابق شيئًا", "كما هو: 0/92 — —", extra_secrets=hide)
+    run(diag, menv, True, "التشخيص: دون علامتي التنصيص يطابق 11–92 فقط", "دون علامتي التنصيص: 82/92 — 11–92",
+        extra_secrets=hide)
+    run(diag, menv, True, "التشخيص: السجلات 1–10 غير مُثبتة بلا المفتاح القديم", "unproven: 10 — 1–10",
+        extra_secrets=hide)
+    run(diag, {**menv, "PREVIEW_AUDIT_HMAC_KEY_LEGACY": key_a}, True, "التشخيص: المفتاح القديم يثبت 1–10",
+        "unproven: 0 — —", extra_secrets=hide)
+    run(pre + ["--mode", "initial"], {**menv, "PREVIEW_AUDIT_HMAC_KEY": key_b}, False,
+        "الشرط الإلزامي يرفض سلسلة بمفتاحين حتى بالمفتاح الصحيح للمقطع الأخير", "سلسلة HMAC سليمة بهذا المفتاح",
+        extra_secrets=hide)
 
     sup = create_engine(normalize_url(a.superuser_url), isolation_level="AUTOCOMMIT")
     with sup.connect() as c:

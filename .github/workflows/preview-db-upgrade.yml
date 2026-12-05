@@ -28,7 +28,7 @@ concurrency:
 env:
   EXPECTED_NEON_BRANCH: healthcare-preview
   EXPECTED_AUDIT_COUNT: "92"
-  EXPECTED_PATIENTS: "4"
+  EXPECTED_PATIENTS: "1"   # العدد الفعلي المؤكد في healthcare-preview
   SECRETS_ENVIRONMENT: healthcare-preview
   APPROVAL_ENVIRONMENT: healthcare-preview-approval
 
@@ -90,6 +90,18 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python ops/preview_db/gh_env.py
+      # تشخيص فقط (قراءة): شكل مفتاح HMAC وصيغ قراءته وعدد/نطاق السجلات المطابقة لكل صيغة.
+      # لا يطبع أي قيمة، ولا يؤثر في النتيجة: الشرط الإلزامي هو الخطوة التالية ولم يتغير.
+      - name: تشخيص مفتاح سجل التدقيق (قراءة فقط)
+        continue-on-error: true
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          PREVIEW_AUDIT_HMAC_KEY_LEGACY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY_LEGACY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/hmac_diag.py
       - name: الفحوص الإلزامية
         id: pre
         env:
