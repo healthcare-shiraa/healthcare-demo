@@ -42,6 +42,8 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: ci-local-only-not-a-secret
+          # خادم مؤقت داخل المهمة فقط: conftest.py ينشئ أدوار الاختبار بلا كلمات سر ويتوقع خادمًا محليًا موثوقًا
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
