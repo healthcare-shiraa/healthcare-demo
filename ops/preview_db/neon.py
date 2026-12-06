@@ -112,6 +112,39 @@ class Neon:
         self.wait_operations(t.project_id, [op["id"] for op in res.get("operations", [])], timeout_s)
         return self.branch(t.project_id, branch["id"])
 
+    # ---------------------------------------------------------------- فرع المعاينة الجديد (v2)
+    def find_branch(self, project_id: str, name: str) -> dict | None:
+        branches = self.req("GET", f"/projects/{project_id}/branches").get("branches", [])
+        hits = [b for b in branches if b.get("name") == name]
+        if len(hits) > 1:
+            raise Abort(f"يوجد أكثر من فرع باسم {name} في المشروع")
+        return hits[0] if hits else None
+
+    def create_child_branch(self, t: Target, name: str, *, timeout_s: int = 600) -> dict:
+        """فرع ابن لفرع t مع حوسبة قراءة وكتابة. الاستجابة تحوي عناوين اتصال بكلمات سر: لا تُطبع ولا تُعاد."""
+        res = self.req("POST", f"/projects/{t.project_id}/branches",
+                       {"branch": {"parent_id": t.branch_id, "name": name},
+                        "endpoints": [{"type": "read_write"}]})
+        for c in res.get("connection_uris") or []:
+            mask(c.get("connection_uri"))
+            mask((c.get("connection_parameters") or {}).get("password"))
+        branch = res["branch"]
+        self.wait_operations(t.project_id, [op["id"] for op in res.get("operations", [])], timeout_s)
+        return self.branch(t.project_id, branch["id"])
+
+    def databases(self, project_id: str, branch_id: str) -> list[dict]:
+        return self.req("GET", f"/projects/{project_id}/branches/{branch_id}/databases").get("databases", [])
+
+    def create_database(self, project_id: str, branch_id: str, name: str, owner: str, *,
+                        timeout_s: int = 300) -> None:
+        res = self.req("POST", f"/projects/{project_id}/branches/{branch_id}/databases",
+                       {"database": {"name": name, "owner_name": owner}})
+        self.wait_operations(project_id, [op["id"] for op in res.get("operations", [])], timeout_s)
+
+    def endpoints(self, project_id: str, branch_id: str) -> list[dict]:
+        eps = self.req("GET", f"/projects/{project_id}/endpoints").get("endpoints", [])
+        return [e for e in eps if e.get("branch_id") == branch_id]
+
     def wait_operations(self, project_id: str, op_ids: list[str], timeout_s: int) -> None:
         deadline = time.time() + timeout_s
         pending = list(op_ids)

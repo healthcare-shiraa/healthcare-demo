@@ -60,11 +60,18 @@ class Secrets:
     app_host: str = field(repr=False)
     database: str
     app_database: str
+    admin_password: str = field(default="", repr=False)
+    app_password: str = field(default="", repr=False)
     _redact: tuple = field(default=(), repr=False)
 
     @property
     def host_fp(self) -> str:
         return short_fp(self.host)
+
+    def merged(self, other: "Secrets") -> "Secrets":
+        """يضيف أجزاء أسرار أخرى إلى ما يُنقّى من الرسائل (عند استعمال قاعدتين في سكربت واحد)."""
+        self._redact = tuple(self._redact) + tuple(other._redact)
+        return self
 
     @property
     def is_local(self) -> bool:
@@ -87,15 +94,17 @@ def _normalize(url: str) -> str:
     return url
 
 
-def load_secrets() -> Secrets:
-    missing = [n for n in SECRET_NAMES if not (os.environ.get(n) or "").strip()]
+def load_secrets(prefix: str = "PREVIEW_", env_label: str = "healthcare-preview") -> Secrets:
+    """prefix: PREVIEW_ لقاعدة المعاينة الحالية (المصدر)، PREVIEW_V2_ للقاعدة الجديدة."""
+    names = (f"{prefix}ADMIN_DATABASE_URL", f"{prefix}APP_DATABASE_URL", f"{prefix}AUDIT_HMAC_KEY")
+    missing = [n for n in names if not (os.environ.get(n) or "").strip()]
     if missing:
-        raise Abort("أسرار غير موجودة في بيئة GitHub «healthcare-preview»: " + ", ".join(missing))
-    admin_raw = _normalize(os.environ["PREVIEW_ADMIN_DATABASE_URL"])
-    app_raw = _normalize(os.environ["PREVIEW_APP_DATABASE_URL"])
-    key = os.environ["PREVIEW_AUDIT_HMAC_KEY"]
+        raise Abort(f"أسرار غير موجودة في بيئة GitHub «{env_label}»: " + ", ".join(missing))
+    admin_raw = _normalize(os.environ[names[0]])
+    app_raw = _normalize(os.environ[names[1]])
+    key = os.environ[names[2]]
     parsed = []
-    for name, raw in (("PREVIEW_ADMIN_DATABASE_URL", admin_raw), ("PREVIEW_APP_DATABASE_URL", app_raw)):
+    for name, raw in ((names[0], admin_raw), (names[1], app_raw)):
         mask(raw)
         try:
             u = make_url(raw)
@@ -115,7 +124,8 @@ def load_secrets() -> Secrets:
               a.host.split(".")[0], p.host.split(".")[0], key, os.environ.get("NEON_API_KEY", ""))
     return Secrets(admin_url=admin_raw, app_url=app_raw, hmac_key=key, admin_user=a.username,
                    app_user=p.username, host=a.host, app_host=p.host, database=a.database,
-                   app_database=p.database, _redact=redact)
+                   app_database=p.database, admin_password=a.password, app_password=p.password,
+                   _redact=redact)
 
 
 def hc_source(sec: Secrets) -> dict:

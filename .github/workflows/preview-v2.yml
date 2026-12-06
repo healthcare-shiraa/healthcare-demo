@@ -1,0 +1,206 @@
+# قاعدة المعاينة الجديدة healthcare-preview-v2: سلسلة تدقيق جديدة موقّعة بالمفتاح K.
+#
+# يعمل عند الدفع إلى الفرع ops/preview-v2 فقط. دون وسم في رسالة الـ commit: الاختبارات والتجربة فقط (بلا أسرار).
+# كل مرحلة تلمس Neon تحتاج وسمًا صريحًا واحدًا (أكثر من وسم = لا شيء يعمل) في رسالة الـ commit، ثم موافقة يدوية في «healthcare-preview-approval»:
+#   [v2-phase-1]   الخطة (قراءة) ← موافقة ← نسخة احتياطية من healthcare-preview + فرع v2 + قاعدة «healthcare»
+#   [v2-phase-3]   الشروط (قراءة على القاعدتين) ← موافقة ← النقل إلى القاعدة الجديدة فقط ← التحقق
+#   [v2-postcheck] التحقق بعد ربط Streamlit (قراءة فقط، بلا موافقة)
+# المرحلة 2 (تغيير كلمة سر hc_app في الفرع الجديد، وإضافة أسرار PREVIEW_V2_*) والمرحلة 4 (أسرار Streamlit) يدويتان.
+#
+# السجل علني (المستودع عام): الأدوات لا تطبع عنوانًا أو مضيفًا أو كلمة سر أو مفتاحًا أو password_hash.
+name: preview-v2
+
+on:
+  push:
+    branches: [ops/preview-v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-db-upgrade   # نفس مجموعة workflow التحديث القديم: لا يعملان معًا أبدًا
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SOURCE_BRANCH_ID: br-royal-field-bfmg153y   # فرع healthcare-preview المؤكد من Neon
+  EXPECTED_SOURCE_AUDIT_COUNT: "92"
+  EXPECTED_USERS: ""            # يُضبط بعد مراجعة نتيجة «الشروط» وقبل وسم [v2-phase-3]
+  EXPECTED_V2_DATABASE: healthcare
+  SOURCE_DIAGNOSTIC_RUN: "47586947818"
+  MIGRATION_LAST_SEQ: ""        # يُضبط من مخرج النقل قبل وسم [v2-postcheck]
+
+jobs:
+  tests:
+    name: "الاختبارات وتجربة v2 (بلا أسرار)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-local-only-not-a-secret
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      HC_PG_TEST_SUPERUSER_URL: postgresql://postgres:ci-local-only-not-a-secret@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - run: git fetch --depth 1 origin main:refs/remotes/origin/main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: الاختبارات (SQLite و PostgreSQL)
+        run: >-
+          python -m pytest -q -p no:cacheprovider
+          --deselect "tests/test_isolation.py::test_IS12_upgrade_from_deployed_schema_keeps_data"
+      - name: تجربة v2 (Neon وهمي + PostgreSQL مؤقت)
+        run: python ops/preview_db/v2_rehearsal.py --superuser-url "$HC_PG_TEST_SUPERUSER_URL" --old-ref origin/main
+
+  # ------------------------------------------------------------------ المرحلة 1
+  phase1-plan:
+    name: "المرحلة 1: الخطة (قراءة فقط)"
+    needs: tests
+    if: ${{ contains(github.event.head_commit.message, '[v2-phase-1]') && !contains(github.event.head_commit.message, '[v2-phase-3]') && !contains(github.event.head_commit.message, '[v2-postcheck]') }}
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: الموافقة اليدوية مفعّلة فعلًا
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
+      - name: الخطة
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/v2_neon.py plan
+
+  phase1-approval:
+    name: "المرحلة 1: موافقتك"
+    needs: phase1-plan
+    runs-on: ubuntu-latest
+    environment: healthcare-preview-approval
+    timeout-minutes: 5
+    steps:
+      - run: echo "موافقة على إنشاء نسخة احتياطية وفرع healthcare-preview-v2 وقاعدة healthcare فيه"
+
+  phase1-create:
+    name: "المرحلة 1: الإنشاء في Neon"
+    needs: phase1-approval
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: نسخة احتياطية + فرع v2 + قاعدة healthcare
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/v2_neon.py create
+
+  # ------------------------------------------------------------------ المرحلة 3
+  phase3-check:
+    name: "المرحلة 3: الشروط (قراءة فقط على القاعدتين)"
+    needs: tests
+    if: ${{ contains(github.event.head_commit.message, '[v2-phase-3]') && !contains(github.event.head_commit.message, '[v2-phase-1]') && !contains(github.event.head_commit.message, '[v2-postcheck]') }}
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: الموافقة اليدوية مفعّلة فعلًا
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
+      - name: الشروط
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          PREVIEW_V2_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_V2_ADMIN_DATABASE_URL }}
+          PREVIEW_V2_APP_DATABASE_URL: ${{ secrets.PREVIEW_V2_APP_DATABASE_URL }}
+          PREVIEW_V2_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_V2_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/v2_migrate.py --check-only
+
+  phase3-approval:
+    name: "المرحلة 3: موافقتك على النقل"
+    needs: phase3-check
+    runs-on: ubuntu-latest
+    environment: healthcare-preview-approval
+    timeout-minutes: 5
+    steps:
+      - run: echo "موافقة على تهيئة قاعدة healthcare في الفرع v2 ونقل بيانات العرض والحسابات إليها"
+
+  phase3-migrate:
+    name: "المرحلة 3: النقل ثم التحقق"
+    needs: phase3-approval
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 20
+    outputs:
+      migration_last_seq: ${{ steps.mig.outputs.migration_last_seq }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: الشروط مرة أخرى ← النقل ← التحقق
+        id: mig
+        env:
+          PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
+          PREVIEW_APP_DATABASE_URL: ${{ secrets.PREVIEW_APP_DATABASE_URL }}
+          PREVIEW_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_AUDIT_HMAC_KEY }}
+          PREVIEW_V2_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_V2_ADMIN_DATABASE_URL }}
+          PREVIEW_V2_APP_DATABASE_URL: ${{ secrets.PREVIEW_V2_APP_DATABASE_URL }}
+          PREVIEW_V2_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_V2_AUDIT_HMAC_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python ops/preview_db/v2_migrate.py
+
+  # ------------------------------------------------------------------ بعد ربط Streamlit
+  postcheck:
+    name: "التحقق بعد ربط التطبيق (قراءة فقط)"
+    needs: tests
+    if: ${{ contains(github.event.head_commit.message, '[v2-postcheck]') && !contains(github.event.head_commit.message, '[v2-phase-1]') && !contains(github.event.head_commit.message, '[v2-phase-3]') }}
+    runs-on: ubuntu-latest
+    environment: healthcare-preview
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt
+      - name: التحقق
+        env:
+          PREVIEW_V2_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_V2_ADMIN_DATABASE_URL }}
+          PREVIEW_V2_APP_DATABASE_URL: ${{ secrets.PREVIEW_V2_APP_DATABASE_URL }}
+          PREVIEW_V2_AUDIT_HMAC_KEY: ${{ secrets.PREVIEW_V2_AUDIT_HMAC_KEY }}
+        run: python ops/preview_db/v2_postcheck.py
