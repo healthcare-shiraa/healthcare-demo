@@ -1,3 +1,40 @@
+# Health Care — Medication Safety prototype
+
+Educational prototype of a hospital medication-safety workflow (registration → doctor → pharmacist → nurse) with a
+fixed rule engine, an HMAC-chained audit log, and a bilingual UI (Arabic default, English). **Synthetic data only.
+Not a clinically approved system.** AI is used for one explanatory feature only — **"Explain this alert"** — with
+Groq (default) or Anthropic Claude; see [docs/AI_ARCHITECTURE.md](docs/AI_ARCHITECTURE.md).
+
+## Quick start (local, about 5 minutes)
+Requires Python 3.12.
+```bash
+git clone https://github.com/healthcare-shiraa/healthcare-demo.git
+cd healthcare-demo
+git checkout feature/i18n-ai-providers
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python tools/local_demo.py      # SQLite demo DB + all 7 illustrative alerts + .streamlit/secrets.toml (git-ignored)
+streamlit run app.py            # open http://localhost:8501  (English: http://localhost:8501/?lang=en)
+```
+Sign in as `ph.lu` (pharmacist), `dr.lu` (doctor), `rn.lu` (nurse) or `reg.lu` (registration); the password is in
+`local_demo/PASSWORD.txt`. The pharmacist's **Review list** shows the alerts and the **Explain this alert** button.
+
+**Enable AI locally (optional):** edit `.streamlit/secrets.toml` — set `HC_DEV_AI_PROVIDER = "groq"` and fill
+`HC_DEV_GROQ_API_KEY` and `HC_DEV_GROQ_MODEL` (a model id from your Groq account), or use `"anthropic"` with
+`HC_DEV_ANTHROPIC_API_KEY` / `HC_DEV_ANTHROPIC_MODEL`. Restart Streamlit. Without a key the feature stays off and the
+app works normally; if the provider fails, the original rule text is shown instead (labelled as not AI).
+Never commit keys: `.streamlit/secrets.toml` is git-ignored.
+
+**Tests:** `pip install -r requirements-dev.txt && python -m pytest` (SQLite). For PostgreSQL as well, set
+`HC_PG_TEST_SUPERUSER_URL` (see the Arabic section "الاختبارات" below). Live provider checks (need a real key):
+`tools/groq_live_ping.py`, `tools/ai_explain_streamlit_live_check.py`.
+
+**Deployment:** Streamlit Community Cloud deploys from the branch configured in the app's settings (see
+`DEPLOY.md`). The AI secrets go in Streamlit → App settings → Secrets (`.streamlit/secrets.toml.example` lists the
+names). GitHub hosts the code only; it does not run the app.
+
+---
+
 # Health Care — نموذج أولي
 
 نموذج أولي تعليمي لسير عمل سلامة الأدوية في مستشفى افتراضي. **بيانات اصطناعية فقط. ليس نظامًا سريريًا معتمدًا.**
