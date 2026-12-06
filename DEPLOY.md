@@ -29,12 +29,12 @@
 3. **GitHub > Settings > Secrets and variables > Actions:** أضف الأسرار في الجدول أعلاه.
 4. **GitHub > Actions > demo-admin > Run workflow** بالترتيب:
    `init-database` ← `load-illustrative-rules` ← `create-demo-accounts` ← `verify-audit`.
-5. **Streamlit Community Cloud > Create app:** المستودع، الفرع `main`، الملف `app.py`، Python 3.12،
+5. **Streamlit Community Cloud > Create app:** المستودع، الفرع `trial-spaces` (فرع النسخة المنشورة حاليًا)، الملف `app.py`، Python 3.12،
    والصق في Advanced settings > Secrets القيم المسموحة في الجدول.
 6. افتح الرابط وجرّب الأدوار الأربعة.
 
 ## إدارة لاحقة
-- **تحديث الموقع:** أي دفع إلى الفرع `main` يعيد Streamlit نشره تلقائيًا.
+- **تحديث الموقع:** النسخة المنشورة حاليًا (https://healthcare-trial-demo.streamlit.app/) تُنشر من الفرع `trial-spaces`؛ أي دفع إلى هذا الفرع يعيد Streamlit نشره تلقائيًا. الدفع إلى `main` لا يغيّر الموقع المنشور.
 - **تغيير المخطط:** `init-database` آمن للتكرار (ينشئ الجداول الناقصة فقط) لكنه لا يرحّل أعمدة جديدة في جداول موجودة؛ أي تغيير كهذا يحتاج خطة ترحيل.
 - **أمان سير العمل:** المدخلات (`operator`، `username`) لا تُدرج داخل الأوامر أبدًا؛ تُمرَّر كمتغيرات بيئة،
   وتُفحص بنمط صارم في الخطوة الأولى، وتُستعمل بين علامتي تنصيص. حساب التطبيق يُنشأ بـ `scripts/create_app_role.py`
