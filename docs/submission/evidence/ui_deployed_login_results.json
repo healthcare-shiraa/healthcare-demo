@@ -1,0 +1,38 @@
+[
+ {
+  "size": "phone",
+  "w": 390,
+  "scrollWidth": 390,
+  "hscroll": false,
+  "off": 0,
+  "login": true,
+  "exception": false
+ },
+ {
+  "size": "tablet",
+  "w": 768,
+  "scrollWidth": 768,
+  "hscroll": false,
+  "off": 0,
+  "login": true,
+  "exception": false
+ },
+ {
+  "size": "laptop",
+  "w": 1024,
+  "scrollWidth": 1024,
+  "hscroll": false,
+  "off": 0,
+  "login": true,
+  "exception": false
+ },
+ {
+  "size": "desktop",
+  "w": 1440,
+  "scrollWidth": 1440,
+  "hscroll": false,
+  "off": 0,
+  "login": true,
+  "exception": false
+ }
+]

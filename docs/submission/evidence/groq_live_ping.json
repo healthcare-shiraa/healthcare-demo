@@ -1,0 +1,88 @@
+{
+  "tool": "groq_live_ping",
+  "started_at": "2026-12-06T11:42:45+0000",
+  "stages": [
+    {
+      "stage": "1. Python",
+      "ok": true,
+      "detail": "3.12.3 Linux 6.18.44-fc-v1252",
+      "executable": "/var/tmp/hc-venv/bin/python",
+      "venv": true,
+      "proxy_env": {
+        "HTTPS_PROXY": true,
+        "https_proxy": true,
+        "HTTP_PROXY": false,
+        "NO_PROXY": true
+      }
+    },
+    {
+      "stage": "0. المتغيرات",
+      "ok": true,
+      "detail": "المفتاح موجود (gsk_…، الطول 36)",
+      "key_format_ok": true,
+      "key_has_surrounding_spaces": false,
+      "model": "qwen/qwen3.8-27b"
+    },
+    {
+      "stage": "2a. ssl",
+      "ok": true,
+      "detail": "OpenSSL 3.0.13 30 Jan 2024"
+    },
+    {
+      "stage": "2b. مكتبة groq",
+      "ok": true,
+      "detail": "1.7.0"
+    },
+    {
+      "stage": "3. DNS",
+      "ok": false,
+      "error": {
+        "type": "socket.gaierror",
+        "message": "[Errno -2] Name or service not known",
+        "errno": "-2",
+        "strerror": "Name or service not known"
+      },
+      "diagnosis": "الشبكة: تعذّر حل اسم api.groq.com (DNS) — لا إنترنت، أو DNS/جدار حماية يمنع النطاق (يوجد وكيل HTTPS؛ نكمل عبره)"
+    },
+    {
+      "stage": "4. TLS",
+      "ok": false,
+      "error": {
+        "type": "builtins.ConnectionError",
+        "message": "تخطي TLS المباشر: DNS المباشر فشل والطلب سيمر عبر الوكيل"
+      },
+      "diagnosis": "غير محدد بالدليل المتاح — انظر type وmessage (يوجد وكيل HTTPS؛ نكمل عبره)"
+    },
+    {
+      "stage": "5. GET /models",
+      "ok": true,
+      "http_status": 200,
+      "seconds": 0.11,
+      "detail": "11 نموذج في الحساب"
+    },
+    {
+      "stage": "6. النموذج في الحساب",
+      "ok": true,
+      "detail": "qwen/qwen3.8-27b",
+      "context_window": 131072
+    },
+    {
+      "stage": "7. chat/completions (stdlib)",
+      "ok": true,
+      "http_status": 200,
+      "seconds": 0.35,
+      "detail": "الرد: 'OK'",
+      "response_model": "qwen/qwen3.8-27b",
+      "usage": 21,
+      "request_id": "chatcmpl-d9361f03-df4f-4d02-9e4c-85bbc94a663f"
+    },
+    {
+      "stage": "8. عميل التطبيق (groq SDK)",
+      "ok": true,
+      "seconds": 0.44,
+      "detail": "الرد: 'OK'"
+    }
+  ],
+  "exit_code": 0,
+  "real_request_succeeded": true
+}
