@@ -67,14 +67,16 @@ class FakeNeon:
             "br-prev": {"id": "br-prev", "name": "healthcare-preview", "default": preview_default,
                         "parent_id": "br-prod"},
         }
-        self.endpoints = [{"id": "ep-prev", "host": "ep-prev.example.neon.tech", "branch_id": "br-prev",
+        self.endpoints = [{"id": "ep-prev", "host": "ep-prev.example.invalid", "branch_id": "br-prev",
                            "type": "read_write"},
-                          {"id": "ep-prod", "host": "ep-prod.example.neon.tech", "branch_id": "br-prod",
+                          {"id": "ep-prod", "host": "ep-prod.example.invalid", "branch_id": "br-prod",
                            "type": "read_write"}]
         self.dbs: dict[str, list] = {"br-prev": [{"name": "neondb", "owner_name": "neondb_owner"}]}
         if v2_exists:
             self.branches["br-v2"] = {"id": "br-v2", "name": "healthcare-preview-v2", "default": False,
-                                      "parent_id": "br-prev"}
+                                      "parent_id": v2_exists if isinstance(v2_exists, str) else "br-prev"}
+            self.endpoints.append({"id": "ep-v2", "host": "ep-v2.example.invalid", "branch_id": "br-v2",
+                                   "type": "read_write"})
         self.n = 0
 
     def __call__(self, req, timeout=30):
@@ -123,8 +125,8 @@ class FakeNeon:
 
 def neon_case(label: str, cmd: str, fake: FakeNeon, expect_ok: bool, must: str, env_extra: dict | None = None):
     import v2_neon
-    env = {"PREVIEW_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@ep-prev.example.neon.tech/neondb",
-           "PREVIEW_APP_DATABASE_URL": f"postgresql://hc_app:{APP_PW_OLD}@ep-prev.example.neon.tech/neondb",
+    env = {"PREVIEW_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@ep-prev.example.invalid/neondb",
+           "PREVIEW_APP_DATABASE_URL": f"postgresql://hc_app:{APP_PW_OLD}@ep-prev.example.invalid/neondb",
            "PREVIEW_AUDIT_HMAC_KEY": "k" * 40, "NEON_API_KEY": "fake-api-key-" + secrets.token_hex(4),
            **(env_extra or {})}
     SECRETS_TO_HIDE.append(env["NEON_API_KEY"])
@@ -143,6 +145,45 @@ def neon_case(label: str, cmd: str, fake: FakeNeon, expect_ok: bool, must: str, 
     out = buf.getvalue()
     result((rc == 0) == expect_ok and must in out, label, out)
     return out
+
+
+def migrate_neon_case(label: str, fake: FakeNeon, src_host: str, dst_host: str, expect: str, must_pass: bool):
+    """شروط Neon في v2_migrate.py (الهدف فرع v2 ابن المعاينة، لا الإنتاج) على API وهمي.
+    لا اتصال بأي قاعدة: العناوين وهمية، والفحص يتوقف عند أول اتصال."""
+    import neon as neon_mod
+    import v2_migrate
+    from common import Report
+    from v2 import load_both
+    key = secrets.token_urlsafe(48)
+    SECRETS_TO_HIDE.append(key)
+    env = {"PREVIEW_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@{src_host}/neondb",
+           "PREVIEW_APP_DATABASE_URL": f"postgresql://hc_app:{APP_PW_OLD}@{src_host}/neondb",
+           "PREVIEW_AUDIT_HMAC_KEY": "k" * 40,
+           "PREVIEW_V2_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@{dst_host}/healthcare",
+           "PREVIEW_V2_APP_DATABASE_URL": f"postgresql://hc_app:{APP_PW_NEW}@{dst_host}/healthcare",
+           "PREVIEW_V2_AUDIT_HMAC_KEY": key, "NEON_API_KEY": "fake", "EXPECTED_SOURCE_AUDIT_COUNT": "92",
+           "EXPECTED_USERS": "5", "EXPECTED_V2_DATABASE": "healthcare"}
+    saved = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    real = neon_mod.Neon
+    neon_mod.Neon = lambda api_key, opener=None: real(api_key, opener=fake)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rep = Report("t")
+            src, dst = load_both(rep)
+            v2_migrate.checks(rep, src, dst, local=False)
+    finally:
+        neon_mod.Neon = real
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    out = buf.getvalue()
+    hit = [r for r in rep.rows if expect in r[1]]
+    ok = bool(hit) and all((r[0] == "✅") == must_pass for r in hit) and not fake.writes
+    result(ok, label, out)
 
 
 def neon_tests() -> None:
@@ -175,8 +216,20 @@ def neon_tests() -> None:
     result(not f.writes, "Neon: معرّف غير مؤكد ← صفر كتابات")
     f = FakeNeon()
     neon_case("Neon: عنوان المصدر على حوسبة الإنتاج يوقف", "create", f, False, "وليس الافتراضي",
-              {"PREVIEW_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@ep-prod.example.neon.tech/neondb"})
+              {"PREVIEW_ADMIN_DATABASE_URL": f"postgresql://neondb_owner:{OWNER_PW}@ep-prod.example.invalid/neondb"})
     result(not f.writes, "Neon: الإنتاج ← صفر كتابات")
+
+    prev, v2h, prod = "ep-prev.example.invalid", "ep-v2.example.invalid", "ep-prod.example.invalid"
+    migrate_neon_case("النقل: هدف v2 ابن المعاينة يجتاز شروط Neon", FakeNeon(v2_exists=True), prev, v2h,
+                      "ابن مباشر لفرع المعاينة", True)
+    migrate_neon_case("النقل: هدف على حوسبة الإنتاج يُرفض", FakeNeon(v2_exists=True), prev, prod,
+                      "الهدف فرع healthcare-preview-v2", False)
+    migrate_neon_case("النقل: هدف على حوسبة المعاينة القديمة يُرفض", FakeNeon(v2_exists=True), prev, prev.replace("ep-prev", "ep-prev"),
+                      "القاعدة الجديدة على حوسبة غير حوسبة المصدر", False)
+    migrate_neon_case("النقل: فرع v2 ابن الإنتاج (لا المعاينة) يُرفض", FakeNeon(v2_exists="br-prod"), prev, v2h,
+                      "ابن مباشر لفرع المعاينة", False)
+    migrate_neon_case("النقل: مصدر على حوسبة الإنتاج يُرفض", FakeNeon(v2_exists=True), prod, v2h,
+                      "المصدر فرع المعاينة الحالي", False)
 
 
 # ====================================================================== ب) النقل على PostgreSQL مؤقت
