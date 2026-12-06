@@ -235,3 +235,60 @@ def env_int(name: str) -> int:
 
 
 __all__ = ["short_fp"]
+
+
+# ------------------------------------------------------------------ القاعدة الموروثة في الفرع v2
+def lock_inherited_db(owner_url: str, app_url: str, app_role: str, dbname: str) -> list[str]:
+    """يمنع حساب التطبيق من نسخة القاعدة القديمة التي يرثها الفرع v2 (neondb). يُشغَّل على حوسبة v2 وحدها.
+
+    REVOKE على مستوى القاعدة (CONNECT و TEMPORARY من PUBLIC، وكل الصلاحيات من حساب التطبيق). لا يمس أي
+    سطر أو جدول، ولا الفرع الأصلي (فرع Neon نسخة مستقلة). يعيد قائمة المشكلات (فارغة = مقفلة ومثبتة).
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    from hc.db import normalize_url
+    if not ROLE_RE.match(app_role) or app_role == ADMIN_USER or not re.fullmatch(r"[A-Za-z0-9_]+", dbname):
+        return ["اسم حساب التطبيق أو القاعدة غير صالح"]
+    problems: list[str] = []
+    eng = create_engine(normalize_url(owner_url), isolation_level="AUTOCOMMIT")
+    try:
+        with eng.connect() as c:
+            me, db = c.execute(text("SELECT current_user, current_database()")).one()
+            if me != ADMIN_USER or db != dbname:
+                return [f"اتصال غير متوقع: user={me}, db={db}"]
+            c.exec_driver_sql(f'REVOKE CONNECT, TEMPORARY ON DATABASE "{dbname}" FROM PUBLIC')
+            c.exec_driver_sql(f'REVOKE ALL ON DATABASE "{dbname}" FROM "{app_role}"')
+            can = c.execute(text("SELECT has_database_privilege(:r, :d, 'CONNECT')"),
+                            {"r": app_role, "d": dbname}).scalar_one()
+            sessions = c.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname=:d AND usename=:r"),
+                                 {"d": dbname, "r": app_role}).scalar_one()
+            if can:
+                problems.append(f"{app_role} ما زال يملك CONNECT على {dbname} (عبر دور آخر؟)")
+            if sessions:
+                problems.append(f"جلسات مفتوحة لـ {app_role} على {dbname}: {sessions}")
+    finally:
+        eng.dispose()
+    # إثبات عملي: دخول حساب التطبيق إلى القاعدة الموروثة يجب أن يُرفض
+    u = make_url(normalize_url(app_url)).set(database=dbname)
+    probe = create_engine(u, connect_args={"connect_timeout": 10})
+    try:
+        with probe.connect():
+            problems.append(f"{app_role} استطاع الدخول إلى {dbname}")
+    except Exception as e:  # noqa: BLE001
+        if "permission denied for database" not in str(e):
+            problems.append(f"محاولة دخول {app_role} فشلت لسبب آخر ({type(e).__name__}): لم يُثبت المنع")
+    finally:
+        probe.dispose()
+    return problems
+
+
+def inherited_db_problems(engine, app_role: str, keep_db: str) -> list[str]:
+    """قراءة فقط: القواعد التي يملكها المالك في الحوسبة نفسها (غير قاعدة keep_db) ويستطيع حساب التطبيق دخولها."""
+    with engine.connect() as c:
+        read_only(c)
+        rows = c.execute(text(
+            "SELECT datname, has_database_privilege(:r, datname, 'CONNECT') FROM pg_database"
+            " WHERE NOT datistemplate AND datname <> :k AND pg_get_userbyid(datdba) = current_user"),
+            {"r": app_role, "k": keep_db}).all()
+    return sorted(d for d, can in rows if can)

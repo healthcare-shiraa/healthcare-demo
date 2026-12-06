@@ -28,6 +28,8 @@ env:
   EXPECTED_V2_DATABASE: healthcare
   SOURCE_DIAGNOSTIC_RUN: "47586947818"
   MIGRATION_LAST_SEQ: ""        # يُضبط من مخرج النقل قبل وسم [v2-postcheck]
+  # شرط إلزامي (gh_env.py) قبل أي خطوة تقرأ الأسرار: بيئة healthcare-preview مقصورة على هذه الفروع بالاسم
+  REQUIRED_BRANCHES: ops/preview-v2,ops/preview-db-upgrade
 
 jobs:
   tests:
@@ -76,7 +78,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
-      - name: الموافقة اليدوية مفعّلة فعلًا
+      - name: بيئة الأسرار مقصورة على الفرع، والموافقة اليدوية مفعّلة
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python ops/preview_db/gh_env.py
@@ -104,11 +106,18 @@ jobs:
     runs-on: ubuntu-latest
     environment: healthcare-preview
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
+      - name: بيئة الأسرار مقصورة على الفرع، والموافقة اليدوية مفعّلة
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
       - name: نسخة احتياطية + فرع v2 + قاعدة healthcare
         env:
           PREVIEW_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_ADMIN_DATABASE_URL }}
@@ -134,7 +143,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
-      - name: الموافقة اليدوية مفعّلة فعلًا
+      - name: بيئة الأسرار مقصورة على الفرع، والموافقة اليدوية مفعّلة
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python ops/preview_db/gh_env.py
@@ -165,6 +174,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: healthcare-preview
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     outputs:
       migration_last_seq: ${{ steps.mig.outputs.migration_last_seq }}
     steps:
@@ -172,6 +184,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
+      - name: بيئة الأسرار مقصورة على الفرع، والموافقة اليدوية مفعّلة
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
       - name: الشروط مرة أخرى ← النقل ← التحقق
         id: mig
         env:
@@ -193,11 +209,18 @@ jobs:
     runs-on: ubuntu-latest
     environment: healthcare-preview
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt
+      - name: بيئة الأسرار مقصورة على الفرع، والموافقة اليدوية مفعّلة
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ops/preview_db/gh_env.py
       - name: التحقق
         env:
           PREVIEW_V2_ADMIN_DATABASE_URL: ${{ secrets.PREVIEW_V2_ADMIN_DATABASE_URL }}
